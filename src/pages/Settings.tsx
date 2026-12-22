@@ -22,6 +22,8 @@ import { DiagnosticsCard } from '@/components/settings/DiagnosticsCard';
 import { ResetCard } from '@/components/settings/ResetCard';
 import { Templates } from '@/pages/Templates';
 import { Exercises } from '@/pages/Exercises';
+import { OrgSettings } from '@/pages/OrgSettings';
+import { useAuth } from '@/contexts/AuthContext';
 
 /**
  * Tabs are path segments (`/settings/api`) rather than query params so that
@@ -70,6 +72,12 @@ const TABS = [
     description: "Reference catalog you can prescribe from a patient's plan of care.",
     maxWidth: 980,
   },
+  {
+    value: 'organization',
+    label: 'Organization',
+    description: 'Members, invites, shared API keys, and organization policy.',
+    maxWidth: 720,
+  },
 ] as const;
 
 type TabValue = (typeof TABS)[number]['value'];
@@ -78,7 +86,13 @@ export function Settings() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
 
-  const active = (TABS.find((t) => t.value === tab)?.value ?? 'profile') as TabValue;
+  const { currentUser } = useAuth();
+
+  // Personal accounts also carry role 'owner', so orgId has to be checked too.
+  const isOrgOwner = !!currentUser?.orgId && currentUser.role === 'owner';
+  const tabs = TABS.filter((t) => t.value !== 'organization' || isOrgOwner);
+
+  const active: TabValue = tabs.find((t) => t.value === tab)?.value ?? 'profile';
   const activeTab = TABS.find((t) => t.value === active)!;
 
   return (
@@ -116,7 +130,7 @@ export function Settings() {
           <SegmentedControl
             value={active}
             onChange={(v) => navigate(v === 'profile' ? '/settings' : `/settings/${v}`)}
-            items={TABS.map((t) => ({ value: t.value, label: t.label }))}
+            items={tabs.map((t) => ({ value: t.value, label: t.label }))}
           />
         </div>
 
@@ -163,6 +177,7 @@ export function Settings() {
           )}
           {active === 'templates' && <Templates embedded />}
           {active === 'exercises' && <Exercises embedded />}
+          {active === 'organization' && <OrgSettings />}
         </div>
       </div>
     </div>

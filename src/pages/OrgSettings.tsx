@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Plus, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -134,11 +133,7 @@ export function OrgSettings() {
             }}
           >
             Organizations let a practice manage clinicians and shared settings. If you have an
-            invite link, open it to join. Account-only settings live in{' '}
-            <Link to="/settings" style={{ color: 'var(--color-pt-accent-fg)' }}>
-              Settings
-            </Link>
-            .
+            invite link, open it to join.
           </p>
         </SurfaceCard>
       </PageFrame>
@@ -601,22 +596,9 @@ function InvitesCard({
 
 // ── Shared bits ───────────────────────────────────────────────────────────
 
+// Rendered inside the Settings page, which owns width and padding.
 function PageFrame({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        padding: 22,
-        display: 'grid',
-        gap: 14,
-        alignContent: 'start',
-        maxWidth: 720,
-        margin: '0 auto',
-        width: '100%',
-      }}
-    >
-      {children}
-    </div>
-  );
+  return <div className="settings-flat">{children}</div>;
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
