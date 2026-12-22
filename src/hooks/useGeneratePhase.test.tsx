@@ -82,6 +82,7 @@ function makeParams(overrides: Partial<UseGeneratePhaseParams> = {}): UseGenerat
     patchSession: vi.fn(),
     dispatch: vi.fn(),
     checkActionGuard: vi.fn(allowGuard),
+    runSignal: () => new AbortController().signal,
     recordAction: vi.fn(),
     ...overrides,
   };

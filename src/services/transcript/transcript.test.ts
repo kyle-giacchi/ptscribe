@@ -12,7 +12,7 @@ import {
 
 const make = (over: Partial<Session> = {}) =>
   ({ id: 's1', status: 'draft', clips: [], ...over }) as unknown as Session;
-const capture = (kept = ''): CapturedAudio => ({ blob: new Blob(['a']), kept });
+const capture = (kept = ''): CapturedAudio => ({ blob: new Blob(['a']), kept, clipIds: [] });
 const first = capture();
 const second = capture();
 const on = (current: CapturedAudio, over: Partial<Coverage> = {}): Coverage => ({

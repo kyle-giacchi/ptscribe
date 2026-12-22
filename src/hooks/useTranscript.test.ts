@@ -43,6 +43,7 @@ function setup(initial: Partial<Session> = {}, note?: Partial<Note>) {
 
 const captureEnd = (over: Partial<CaptureEndResult> = {}): CaptureEndResult => ({
   silenced: new Blob(['x']),
+  clipIds: ['c1'],
   droppedClips: 0,
   trimFailures: 0,
   baseline: '',

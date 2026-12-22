@@ -13,6 +13,7 @@ import { createAuth } from './auth';
 import { canManageMembers } from './orgLogic';
 import type { AppDb } from './db';
 import type { Env } from './index';
+import { json } from './http';
 
 export interface OrgCaller {
   userId: string;
@@ -23,10 +24,7 @@ export interface OrgCaller {
 
 /** JSON error response shaped like the org/config error payloads. */
 function callerError(code: string, error: string, status: number): Response {
-  return new Response(JSON.stringify({ code, error }), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
+  return json({ code, error }, status);
 }
 
 /**

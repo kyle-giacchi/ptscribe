@@ -17,7 +17,7 @@
  * configuration rather than logic buried in two near-identical loops.
  */
 
-import { AiCallError, type AiProvider } from '../errors';
+import { AiCallError, classifyError, type AiProvider } from '../errors';
 
 export interface RetryPolicy {
   /** Provider tag stamped onto terminal {@link AiCallError}s. */
@@ -48,7 +48,8 @@ interface RetryFetchResult {
  *
  * - Response obtained that is `ok` OR carries a non-retryable status →
  *   resolves `{ response, attempts }`; the adapter owns `!response.ok` handling.
- * - Retryable status seen and retries exhausted → throws `AiCallError({ kind: 'network' })`.
+ * - Retryable status seen and retries exhausted → throws `AiCallError`, its kind taken from the
+ *   Worker's `code` (`network` when the body has none).
  * - Transport error (fetch threw) and retries exhausted → throws `AiCallError({ kind: 'network' })`.
  * - `policy.signal` aborted → throws `DOMException('Aborted', 'AbortError')`, never wrapped.
  */
@@ -77,8 +78,9 @@ export async function retryFetch(
       lastStatus = response.status;
       lastRaw = (await safeReadText(response)) || response.statusText;
       if (attempt === maxAttempts) {
+        const code = parseErrorCode(lastRaw);
         throw new AiCallError({
-          kind: 'network',
+          kind: code ? classifyError(code, response) : 'network',
           provider: policy.provider,
           status: response.status,
           attemptsMade: attempt,

@@ -14,6 +14,8 @@ import type { useActionGuard } from './useActionGuard';
 import type { SessionMachineAction } from './sessionMachine/types';
 import { MAX_TRANSCRIBES_PER_SESSION } from '@/types';
 import type { Session, Settings } from '@/types';
+import { audioRepository } from '@/services/AudioRepository';
+import { runCaptureEnd } from '@/services/capture/runCaptureEnd';
 
 export interface UseTranscriptSourceParams {
   session: Session | undefined;
@@ -23,6 +25,7 @@ export interface UseTranscriptSourceParams {
   dispatch: Dispatch<SessionMachineAction>;
   checkActionGuard: ReturnType<typeof useActionGuard>['checkActionGuard'];
   recordAction: ReturnType<typeof useActionGuard>['recordAction'];
+  runSignal: () => AbortSignal;
 }
 
 interface TranscriptSourceResult {
@@ -50,6 +53,7 @@ export function useTranscriptSource({
   dispatch,
   checkActionGuard,
   recordAction,
+  runSignal,
 }: UseTranscriptSourceParams): TranscriptSourceResult {
   const backgroundT2 = useBackgroundTranscription({
     session,
@@ -87,6 +91,14 @@ export function useTranscriptSource({
         return;
       }
 
+      // The combined audio may hold a clip deleted since it was built.
+      const left = session.clips.filter((c) => audio.clipIds.includes(c.id));
+      const holdsDeleted = left.length < audio.clipIds.length;
+      if (holdsDeleted && left.length === 0) {
+        toast.error('That audio was deleted. Record or upload audio first.');
+        return;
+      }
+
       // transcribe/start flips transcribe.phase to 'transcribing' — the
       // machine's busy selector derives from it; no separate busy setter.
       await runAiCall({
@@ -96,10 +108,24 @@ export function useTranscriptSource({
         startActions: [{ type: 'transcribe/start' }],
         busyStatus: 'transcribing',
         errorStatus: 'draft',
+        runSignal: runSignal(),
+        spentPatch: { cloudTranscribeCount: spent + 1 },
         execute: async (signal) => {
           // Apply speed-up to the combined silenced blob if enabled.
           // Speed-up is generated on demand — never pre-computed.
           let blobToSend = audio.blob;
+          if (holdsDeleted) {
+            const rebuilt = await runCaptureEnd({
+              clips: left,
+              loadAudio: (clipId) => audioRepository.load(clipId),
+              silenceDetection: settings.audio.silenceDetection,
+            });
+            // The result replaces the transcript, so a partial send would lose text.
+            if (!rebuilt.silenced || rebuilt.droppedClips > 0) {
+              throw new Error('could not rebuild the audio without the deleted clip');
+            }
+            blobToSend = rebuilt.silenced;
+          }
           let speedReport: { savedSec: number; originalSec: number } | undefined;
 
           const su = settings.audio.speedUp;
@@ -115,6 +141,9 @@ export function useTranscriptSource({
               /* speed-up failure must never block transcription */
             }
           }
+
+          // A reset during speed-up must not send the audio.
+          signal.throwIfAborted();
 
           const result = await transcribeWithCloudflare({
             audio: blobToSend,
@@ -209,7 +238,16 @@ export function useTranscriptSource({
         },
       });
     },
-    [session, transcript, settings, checkActionGuard, recordAction, patchSession, dispatch],
+    [
+      session,
+      transcript,
+      settings,
+      checkActionGuard,
+      recordAction,
+      patchSession,
+      dispatch,
+      runSignal,
+    ],
   );
 
   const revertToLocal = useCallback(() => {

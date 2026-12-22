@@ -25,6 +25,7 @@ import {
 import { makeDb, type AppDb } from './db';
 import { resolveCaller, requireManager } from './caller';
 import type { Env } from './index';
+import { json } from './http';
 
 // ── DB-backed acceptance ────────────────────────────────────────────────────
 
@@ -161,9 +162,9 @@ async function handleValidateToken(
     .where('token', '=', body.token)
     .executeTakeFirst();
 
-  if (!row) return orgJson({ valid: false, consumed: false });
-  if (row.consumedAt !== null) return orgJson({ valid: false, consumed: true });
-  if (row.expiresAt < Date.now()) return orgJson({ valid: false, consumed: false });
+  if (!row) return json({ valid: false, consumed: false });
+  if (row.consumedAt !== null) return json({ valid: false, consumed: true });
+  if (row.expiresAt < Date.now()) return json({ valid: false, consumed: false });
 
   // If the authenticated user is already assigned to an org, surface that.
   // If their tenantId points to a deleted org (orphaned), auto-repair by clearing it.
@@ -183,7 +184,7 @@ async function handleValidateToken(
         .executeTakeFirst();
 
       if (orgRow) {
-        return orgJson({ valid: true, consumed: false, alreadyInOrg: true });
+        return json({ valid: true, consumed: false, alreadyInOrg: true });
       }
       // Orphaned tenantId — org no longer exists; clear it so the user can proceed.
       await db
@@ -194,7 +195,7 @@ async function handleValidateToken(
     }
   }
 
-  return orgJson({ valid: true, consumed: false, orgName: row.orgName ?? undefined });
+  return json({ valid: true, consumed: false, orgName: row.orgName ?? undefined });
 }
 
 async function handleCreateOrg(
@@ -336,7 +337,7 @@ async function handleCreateOrg(
     ctx.waitUntil(sendOrgInviteEmail(env, email, org.name, role));
   }
 
-  return orgJson({ ok: true, orgId });
+  return json({ ok: true, orgId });
 }
 
 async function handleListMembers(
@@ -370,7 +371,7 @@ async function handleListMembers(
     .execute();
 
   const now = Date.now();
-  return orgJson({
+  return json({
     org,
     yourRole: caller.role,
     canManage: canManageMembers(caller.role),
@@ -472,7 +473,7 @@ async function handleInvite(
   }
 
   ctx.waitUntil(sendOrgInviteEmail(env, email, org.name, role));
-  return orgJson({ ok: true, invite: { id: inviteId, email, role, createdAt: now, expiresAt } });
+  return json({ ok: true, invite: { id: inviteId, email, role, createdAt: now, expiresAt } });
 }
 
 async function handleResendInvite(
@@ -517,7 +518,7 @@ async function handleResendInvite(
     .execute();
 
   ctx.waitUntil(sendOrgInviteEmail(env, invite.email, org.name, invite.role));
-  return orgJson({ ok: true, expiresAt });
+  return json({ ok: true, expiresAt });
 }
 
 async function handleRevokeInvite(
@@ -549,7 +550,7 @@ async function handleRevokeInvite(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('INVITE_NOT_FOUND', 'No pending invite found', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 async function handleChangeRole(
@@ -585,7 +586,7 @@ async function handleChangeRole(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('MEMBER_NOT_FOUND', 'Member not found, or is the owner', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 async function handleRemoveMember(
@@ -620,17 +621,10 @@ async function handleRemoveMember(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('MEMBER_NOT_FOUND', 'Member not found, or is the owner', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 // ── Response helpers ──────────────────────────────────────────────────────
-
-function orgJson(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-}
 
 type OrgErrorCode =
   | 'METHOD_NOT_ALLOWED'
@@ -655,5 +649,5 @@ type OrgErrorCode =
   | 'MEMBER_NOT_FOUND';
 
 function orgError(code: OrgErrorCode, error: string, status: number): Response {
-  return orgJson({ code, error }, status);
+  return json({ code, error }, status);
 }

@@ -36,6 +36,7 @@ export interface UseGeneratePhaseParams {
   dispatch: Dispatch<SessionMachineAction>;
   checkActionGuard: ReturnType<typeof useActionGuard>['checkActionGuard'];
   recordAction: ReturnType<typeof useActionGuard>['recordAction'];
+  runSignal: () => AbortSignal;
 }
 
 type GenerateMode = 'replace' | 'append';
@@ -92,6 +93,7 @@ export function useGeneratePhase({
   dispatch,
   checkActionGuard,
   recordAction,
+  runSignal,
 }: UseGeneratePhaseParams): GeneratePhaseResult {
   const { addNote, updateNote, finalizeNote, unfinalizeNote } = useNotes();
   const isGeneratingRef = useRef(false);
@@ -182,6 +184,8 @@ export function useGeneratePhase({
           startActions: [{ type: 'error/set', message: null }, { type: 'generate/start' }],
           busyStatus: 'generating',
           errorStatus: 'draft',
+          runSignal: runSignal(),
+          spentPatch: { generateCount: spentGen + 1 },
           execute: (signal) =>
             generateNote({
               provider: genProvider,
@@ -324,6 +328,7 @@ export function useGeneratePhase({
       ensureNote,
       updateNote,
       dispatch,
+      runSignal,
     ],
   );
 

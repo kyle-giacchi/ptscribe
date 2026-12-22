@@ -31,11 +31,18 @@ import { useCapturePhase } from './useCapturePhase';
 function setup(session: Partial<Session> = {}) {
   let clips: SessionClip[] = [];
   const order: string[] = [];
+  let emit: (e: unknown) => void = () => {};
+  const dispatch = vi.fn();
+  const patchClip = vi.fn();
   const recorder = {
     status: 'recording',
     getDurationSec: () => 3,
     onChunk: { current: null },
-    subscribeEvents: () => () => {},
+    subscribeEvents: (cb: (e: unknown) => void) => {
+      emit = cb;
+      return () => {};
+    },
+    pause: vi.fn(),
     start: vi.fn(async (clipId: string) => {
       await audioRepository.appendChunk(clipId, 0, new Blob(['audio']));
       return true;
@@ -51,25 +58,35 @@ function setup(session: Partial<Session> = {}) {
   });
   const patchSession = vi.fn();
   const captured = vi.fn();
-  const { result } = renderHook(() =>
+  const { result, rerender } = renderHook(() =>
     useCapturePhase({
       session: { id: 's1', clips: [], ...session } as unknown as Session,
       recorder: recorder as unknown as UseRecorder,
       webSpeech: { accumulatedText: '', stop: vi.fn(), reset: vi.fn() } as never,
       webSpeechEnabled: false,
-      sortedClips: [],
+      sortedClips: clips,
       settings: { recordingLimits: { maxMinutes: 90 }, audio: {} } as Settings,
       transcript: { beginCapture: vi.fn(), captured },
       patchSession,
       patchClips: (mapper) => {
         clips = mapper(clips);
       },
-      patchClip: vi.fn(),
+      patchClip,
       uploadStatus: { phase: 'idle', message: '' },
-      dispatch: vi.fn(),
+      dispatch,
     }),
   );
-  return { result, recorder, order, patchSession, clips: () => clips };
+  return {
+    result,
+    rerender,
+    recorder,
+    order,
+    patchSession,
+    patchClip,
+    dispatch,
+    emit: (e: unknown) => emit(e),
+    clips: () => clips,
+  };
 }
 
 beforeEach(async () => {
@@ -123,8 +140,8 @@ describe('useCapturePhase — finishing a recording', () => {
     expect(clips()[0].t1Transcript).toBe('last words');
   });
 
-  it('keeps the chunks when the save transaction aborts', async () => {
-    const { result, clips } = setup();
+  it('ends the take and keeps the chunks when the save transaction aborts', async () => {
+    const { result, patchSession, clips } = setup();
     await act(() => result.current.handleStartRecording());
     const clipId = clips()[0].id;
 
@@ -133,6 +150,7 @@ describe('useCapturePhase — finishing a recording', () => {
     restore();
 
     expect(clips()[0].status).toBe('failed');
+    expect(patchSession).toHaveBeenLastCalledWith({ status: 'draft' });
     expect(await audioRepository.hasChunks(clipId)).toBe(true);
   });
 });
@@ -164,6 +182,51 @@ describe('useCapturePhase — splitting a long recording', () => {
     expect(recorder.start).toHaveBeenCalledOnce();
     expect(clips()).toHaveLength(1);
     expect(h.captureEnd).toHaveBeenCalledOnce();
+  });
+});
+
+describe('useCapturePhase — pause, auto-stop and delete', () => {
+  it('pause keeps the take open and shows the text heard so far', async () => {
+    const { result, recorder, patchSession, patchClip, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    h.flush.mockResolvedValue('so far');
+
+    await act(async () => result.current.handlePauseResume());
+
+    expect(recorder.pause).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(patchClip).toHaveBeenCalledWith(clips()[0].id, { t1Transcript: 'so far' });
+    expect(patchSession).toHaveBeenCalledWith({ t1Transcript: 'so far' });
+  });
+
+  it('auto-stop saves, combines and opens review once', async () => {
+    const { result, rerender, dispatch, emit, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    rerender();
+
+    await act(async () => {
+      emit({ type: 'stopped', reason: 'idleAuto' });
+      emit({ type: 'stopped', reason: 'idleAuto' });
+    });
+
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({ type: 'view/setTab', tab: 'review' }),
+    );
+    expect(clips()[0].status).toBe('ready');
+    expect(h.captureEnd).toHaveBeenCalledOnce();
+    expect(h.captureEnd.mock.calls[0][0].clips[0].status).toBe('ready');
+  });
+
+  it('delete removes the clip and its audio', async () => {
+    const { result, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    const clipId = clips()[0].id;
+    await act(() => result.current.handleFinishedRecording());
+
+    await act(() => result.current.handleDeleteClip(clipId));
+
+    expect(clips()).toHaveLength(0);
+    expect(await audioRepository.load(clipId)).toBeNull();
   });
 });
 

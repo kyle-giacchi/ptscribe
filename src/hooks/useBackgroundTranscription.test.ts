@@ -57,7 +57,7 @@ function makeSilencedBlob() {
 }
 
 function makeAudio() {
-  return { blob: makeSilencedBlob(), kept: '' };
+  return { blob: makeSilencedBlob(), kept: '', clipIds: [] };
 }
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
@@ -149,8 +149,8 @@ describe('useBackgroundTranscription — speech-not-found', () => {
 
 describe('useBackgroundTranscription — re-run on blob change', () => {
   it('re-runs T2 when the audio changes', async () => {
-    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '' };
-    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '' };
+    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '', clipIds: [] };
+    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '', clipIds: [] };
     const land = vi.fn();
 
     const { rerender } = renderHook(
@@ -172,7 +172,7 @@ describe('useBackgroundTranscription — re-run on blob change', () => {
   });
 
   it('does not run a second time when the same blob instance is kept', async () => {
-    const audio = { blob: new Blob([new Uint8Array(100)]), kept: '' };
+    const audio = { blob: new Blob([new Uint8Array(100)]), kept: '', clipIds: [] };
     const land = vi.fn();
     const session = makeSession();
 
@@ -215,8 +215,8 @@ function deferParallelPass() {
 describe('useBackgroundTranscription — abort on blob change', () => {
   it('aborts the prior pass and starts a fresh one when the blob changes mid-pass', async () => {
     const { resolve } = deferParallelPass();
-    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '' };
-    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '' };
+    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '', clipIds: [] };
+    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '', clipIds: [] };
     const land = vi.fn();
     const session = makeSession();
 

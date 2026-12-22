@@ -1,22 +1,6 @@
-export type AiErrorKind =
-  | 'network' // offline, fetch TypeError, all retries exhausted on 5xx/408
-  | 'rate_limit' // 429
-  | 'auth' // 401, 403
-  | 'empty' // 200 OK but missing/empty text
-  | 'timeout' // AbortError from our internal timeout (NOT user-initiated cancel)
-  // BYOK generation (ADR-0009/0010) — distinguished by the Worker's response `code`,
-  // not status alone (KEY_REJECTED=401 and PROVIDER_LIMITED=429 collide with auth/rate_limit).
-  | 'no_key' // 402 NO_KEY — no provider key stored for the active provider
-  | 'key_rejected' // 401 KEY_REJECTED — the user's provider rejected their key
-  | 'provider_limited' // 429 PROVIDER_LIMITED — the user's provider rate-limited / out of credit
-  | 'signin_required' // 401 SIGNIN_REQUIRED — not authenticated (BYOK requires a session)
-  | 'service_unavailable' // 503 KEY_ENC_UNAVAILABLE — deterministic server misconfig, not a network blip
-  | 'demo_disabled' // 403 DEMO_DISABLED — cloud transcription is off in demo mode
-  | 'payload_too_large' // 413 PAYLOAD_TOO_LARGE — transcript (generate) or audio (transcribe)
-  | 'output_truncated' // the reply hit the output-token cap; retrying would pay for the same cut
-  // Self-hosted generation (ADR-0011) — direct browser → endpoint fetch, no Worker.
-  | 'unreachable' // fetch TypeError: server down, CORS, mixed content, or private-network block
-  | 'model_missing'; // 404 — the server is up but doesn't have the configured model
+import { API_FAILURES, type AiErrorKind, type ApiFailureCode } from './failures';
+
+export type { AiErrorKind };
 
 export type AiProvider = 'anthropic' | 'nova' | 'openai' | 'google' | 'local' | 'network';
 
@@ -53,22 +37,10 @@ export function classifyResponse(res: Response, _provider: AiProvider): AiErrorK
   return 'network';
 }
 
-/** Worker `code` → error kind. BYOK codes carry meaning the status can't (401/429
- *  collide), so the response body `code` wins; we fall back to status otherwise. */
-const CODE_TO_KIND: Record<string, AiErrorKind> = {
-  NO_KEY: 'no_key',
-  KEY_REJECTED: 'key_rejected',
-  PROVIDER_LIMITED: 'provider_limited',
-  SIGNIN_REQUIRED: 'signin_required',
-  KEY_ENC_UNAVAILABLE: 'service_unavailable',
-  DEMO_DISABLED: 'demo_disabled',
-  PAYLOAD_TOO_LARGE: 'payload_too_large',
-  OUTPUT_TRUNCATED: 'output_truncated',
-  GENERATION_TIMEOUT: 'timeout',
-};
-
+/** The Worker's body `code` wins over the status (BYOK 401/429 collide with auth and
+ *  rate limit); fall back to status when there is no code we know. */
 export function classifyError(code: string | undefined, res: Response): AiErrorKind {
-  if (code && CODE_TO_KIND[code]) return CODE_TO_KIND[code];
+  if (code && Object.hasOwn(API_FAILURES, code)) return API_FAILURES[code as ApiFailureCode].kind;
   return classifyResponse(res, 'anthropic');
 }
 
@@ -113,6 +85,14 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
         actionLabel: 'Refresh page',
       };
     case 'empty':
+      if (err.provider === 'nova') {
+        return {
+          title: 'No speech found in the recording',
+          description: 'Cloud transcription heard no words. Play the audio back to check it.',
+          action: 'retry',
+          actionLabel: 'Try again',
+        };
+      }
       return {
         title: `${name} returned an empty result`,
         description:

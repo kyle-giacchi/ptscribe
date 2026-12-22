@@ -59,7 +59,7 @@ merged audio (all clips, silence removed)
 ### T3 — "Improve with AI" (`useTranscriptSource.runT3`)
 
 ```
-merged audio
+merged audio (rebuilt first if a clip in it has been deleted)
   → speedUpAudio (only if settings.audio.speedUp.enabled; never stored)
   → one POST /api/transcribe for the whole visit
   → land({ tier: 't3', text, audio }), cloudTranscribeCount + 1

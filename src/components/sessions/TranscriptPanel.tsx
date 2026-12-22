@@ -419,7 +419,13 @@ function TranscriptPanelImpl(props: TranscriptPanelProps) {
                 }}
                 placeholder="Speak while recording, paste in a transcript, or type freely."
                 value={displayTranscript}
-                onChange={(e) => handleTranscriptChange(e.target.value)}
+                onChange={(e) => {
+                  // An empty transcript only forces the box open; keep it open once it has text.
+                  setEditMode(true);
+                  handleTranscriptChange(e.target.value);
+                  // A reload doesn't blur first, so a paste can't wait for onBlur.
+                  if ((e.nativeEvent as InputEvent).inputType === 'insertFromPaste') onCommit();
+                }}
                 onBlur={onCommit}
               />
             </>

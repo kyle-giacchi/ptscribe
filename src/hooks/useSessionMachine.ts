@@ -8,6 +8,7 @@ import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { isDemoMode } from '@/lib/demoMode';
 import { isSettled } from '@/utils/clips';
 import { useActionGuard } from './useActionGuard';
+import { useSessionActivity } from './useSessionActivity';
 import { useCapturePhase } from './useCapturePhase';
 import { useTranscript, writeTranscript } from './useTranscript';
 import { useTranscriptSource } from './useTranscriptSource';
@@ -306,6 +307,13 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     captureRef.current = capturePhase;
   });
 
+  const isRecording = recorder.status === 'recording' || recorder.status === 'paused';
+  const activity = useSessionActivity({
+    mic: isRecording,
+    finishing: capturePhase.finishing,
+    ai: busy !== null,
+  });
+
   const transcriptSource = useTranscriptSource({
     session,
     transcript,
@@ -314,6 +322,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     dispatch,
     checkActionGuard,
     recordAction,
+    runSignal: activity.runSignal,
   });
 
   const generatePhase = useGeneratePhase({
@@ -327,6 +336,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     dispatch,
     checkActionGuard,
     recordAction,
+    runSignal: activity.runSignal,
   });
 
   // Mid-recording clip rotation restarts the recorder directly — no gate.
@@ -349,17 +359,11 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const noteIsStale = noteHasContent && !inputsUnchanged;
 
   // ── Generate / Finalize (feedback + overwrite + PHI + stale gates) ────────
-  // A stopped take can still be writing the transcript after the mic is off.
-  const { finishing } = capturePhase;
-  const refuseWhileFinishing = useCallback(() => {
-    if (finishing) toast.error('Still finishing the last recording — try again in a moment.');
-    return finishing;
-  }, [finishing]);
   const runGenerate = useCallback(
     (...args: Parameters<typeof generatePhase.run>) => {
-      if (!refuseWhileFinishing()) void generatePhase.run(...args);
+      if (!activity.refuse('generate')) void generatePhase.run(...args);
     },
-    [refuseWhileFinishing, generatePhase],
+    [activity, generatePhase],
   );
 
   // Last leg once mode + feedback are settled: PHI gate, then run.
@@ -401,17 +405,12 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     const blocked = generatePhase.missingRequiredLabels.length > 0;
     // Anything still writing the transcript or note would land on top of the
     // compacted, signed copy.
-    const capturing = recorder.status === 'recording' || recorder.status === 'paused';
-    if (refuseWhileFinishing()) return;
-    if (busy || capturing) {
-      toast.error('Wait for recording, transcription, or generation to finish before finalizing.');
-      return;
-    }
+    if (activity.refuse('finalize')) return;
     generatePhase.finalize();
     if (!blocked && session && patient) {
       emitEvent({ type: 'note/finalized', sessionId: session.id, patientId: patient.id });
     }
-  }, [generatePhase, session, patient, emitEvent, busy, recorder.status, refuseWhileFinishing]);
+  }, [generatePhase, session, patient, emitEvent, activity]);
 
   const finalize = useCallback(() => {
     if (noteIsStale) {
@@ -482,18 +481,16 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
 
   // ── Reset session (reset-confirm gate) ───────────────────────────────────
   const requestReset = useCallback(() => {
-    if (recorder.status === 'recording' || recorder.status === 'paused') {
-      toast.error('Stop recording before resetting the session.');
-      return;
-    }
-    if (refuseWhileFinishing()) return;
+    if (activity.refuse('reset')) return;
     dispatch({ type: 'gate/open', gate: { kind: 'reset-confirm' } });
-  }, [recorder.status, refuseWhileFinishing]);
+  }, [activity]);
 
   const doResetSession = useCallback(async () => {
     const current = sessionRef.current;
     // Re-checked here: an auto-stop can start a finish while the confirm is open.
     if (!current || captureRef.current.finishing) return;
+    // Before any await: a late AI result must not refill the wiped session.
+    activity.endRuns();
     await Promise.allSettled(current.clips.map((c) => audioRepository.remove(c.id)));
     if (current.noteId) removeNote(current.noteId);
     writeTranscript(
@@ -512,7 +509,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     transcript.reset();
     dispatch({ type: 'machine/reset' });
     emitEvent({ type: 'session/reset', sessionId: current.id });
-  }, [removeNote, patchSession, transcript, emitEvent]);
+  }, [removeNote, patchSession, transcript, emitEvent, activity]);
 
   // ── Gate resolution ──────────────────────────────────────────────────────
   const resolveGate = useCallback(
@@ -736,7 +733,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
         generateUsed < MAX_GENERATES_PER_SESSION,
       isTranscriptLocked:
         sortedClips.length === 0 && !effectiveTranscript.trim() && !state.view.recordingSkipped,
-      isRecording: recorder.status === 'recording' || recorder.status === 'paused',
+      isRecording,
       showBackgroundWarning: capturePhase.backgrounded && !capturePhase.backgroundWarningDismissed,
       missingRequiredLabels: generatePhase.missingRequiredLabels,
       sortedClips,
@@ -765,7 +762,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       generateUsed,
       transcribeUsed,
       sortedClips,
-      recorder.status,
+      isRecording,
       capturePhase.backgrounded,
       capturePhase.backgroundWarningDismissed,
       generatePhase.missingRequiredLabels,

@@ -127,7 +127,7 @@ export function useTranscript({
               s?.editedTranscript?.trim() ||
               s?.transcript?.trim() ||
               '';
-        const next = { blob: result.silenced, kept };
+        const next = { blob: result.silenced, kept, clipIds: result.clipIds };
         coverageRef.current.current = next;
         setAudio(next);
       }

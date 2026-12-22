@@ -32,7 +32,8 @@ import {
   type ProviderAdapter,
 } from './providers';
 import { decryptKey, KeyCryptoError } from './keyCrypto';
-import { isRetryableCode } from './apiErrors';
+import { json } from './http';
+import { API_FAILURES, type ApiFailureCode } from '../src/services/ai/failures';
 
 /**
  * Workers Rate Limiting binding (GA). `limit()` is in-network, per-Cloudflare-
@@ -395,6 +396,23 @@ async function withGate(
   return handler();
 }
 
+/** Gate and caps for every route that spends the shared server key. Null = allowed. */
+async function checkSharedKeyPerimeter(request: Request, env: Env): Promise<Response | null> {
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const gate = request.headers.get('x-ptscribe-key') ?? '';
+  const expectedHash = env.PTSCRIBE_GATE ? await sha256Hex(env.PTSCRIBE_GATE) : '';
+  if (!expectedHash || !timingSafeEqual(gate, expectedHash)) {
+    return apiError('UNAUTHORIZED', 'Unauthorized', 401);
+  }
+  if (!(await checkRateLimit(env, ip)).allowed) {
+    return apiError('RATE_LIMITED', 'Rate limit exceeded', 429);
+  }
+  if (!(await checkGlobalDailyLimit(env)).allowed) {
+    return apiError('RATE_LIMITED', 'Service daily limit reached', 429);
+  }
+  return null;
+}
+
 async function handleApi(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.method !== 'POST') {
     return apiError('METHOD_NOT_ALLOWED', 'Method not allowed', 405);
@@ -405,19 +423,8 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
   // therefore means a non-browser client (curl/script) — deny it here rather
   // than skip the check, closing the server-side abuse path the gate can't.
   return withGate(request, env, { origin: 'strict' }, async () => {
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-    const gate = request.headers.get('x-ptscribe-key') ?? '';
-    const expectedHash = env.PTSCRIBE_GATE ? await sha256Hex(env.PTSCRIBE_GATE) : '';
-    if (!expectedHash || !timingSafeEqual(gate, expectedHash)) {
-      return apiError('UNAUTHORIZED', 'Unauthorized', 401);
-    }
-
-    if (!(await checkRateLimit(env, ip)).allowed) {
-      return apiError('RATE_LIMITED', 'Rate limit exceeded', 429);
-    }
-    if (!(await checkGlobalDailyLimit(env)).allowed) {
-      return apiError('RATE_LIMITED', 'Service daily limit reached', 429);
-    }
+    const refused = await checkSharedKeyPerimeter(request, env);
+    if (refused) return refused;
 
     if (url.pathname === '/api/transcribe' || url.pathname === '/api/v1/transcribe') {
       return handleTranscribe(request, env);
@@ -706,18 +713,8 @@ async function generateWithUserKey(request: Request, env: Env, userId: string): 
 /** Demo-only path: shared Anthropic key behind the x-ptscribe gate + billing caps. */
 async function generateWithSharedKey(request: Request, env: Env): Promise<Response> {
   // Perimeter (gate + caps + key presence) is checked BEFORE the body is read.
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const gate = request.headers.get('x-ptscribe-key') ?? '';
-  const expectedHash = env.PTSCRIBE_GATE ? await sha256Hex(env.PTSCRIBE_GATE) : '';
-  if (!expectedHash || !timingSafeEqual(gate, expectedHash)) {
-    return apiError('UNAUTHORIZED', 'Unauthorized', 401);
-  }
-  if (!(await checkRateLimit(env, ip)).allowed) {
-    return apiError('RATE_LIMITED', 'Rate limit exceeded', 429);
-  }
-  if (!(await checkGlobalDailyLimit(env)).allowed) {
-    return apiError('RATE_LIMITED', 'Service daily limit reached', 429);
-  }
+  const refused = await checkSharedKeyPerimeter(request, env);
+  if (refused) return refused;
   if (!env.ANTHROPIC_API_KEY) {
     return apiError('MISSING_API_KEY', 'Server is missing ANTHROPIC_API_KEY secret', 500);
   }
@@ -934,45 +931,8 @@ async function checkRateLimit(env: Env, ip: string): Promise<{ allowed: boolean 
   return { allowed: success };
 }
 
-function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
-    },
-  });
-}
-
-type ErrorCode =
-  | 'METHOD_NOT_ALLOWED'
-  | 'FORBIDDEN'
-  | 'UNAUTHORIZED'
-  | 'RATE_LIMITED'
-  | 'NOT_FOUND'
-  | 'MODEL_NOT_ALLOWED'
-  | 'PAYLOAD_TOO_LARGE'
-  | 'INVALID_AUDIO'
-  | 'EMPTY_AUDIO'
-  | 'INVALID_JSON'
-  | 'MISSING_FIELDS'
-  | 'MISSING_API_KEY'
-  | 'EMPTY_TEXT'
-  | 'DEMO_DISABLED'
-  | 'UPSTREAM_FAILED'
-  | 'UPSTREAM_TIMEOUT'
-  | 'GENERATION_TIMEOUT'
-  | 'OUTPUT_TRUNCATED'
-  // BYOK generation (ADR-0009/0010, issue 03)
-  | 'SIGNIN_REQUIRED'
-  | 'INVALID_PROVIDER'
-  | 'NO_KEY'
-  | 'KEY_REJECTED'
-  | 'PROVIDER_LIMITED'
-  | 'KEY_ENC_UNAVAILABLE';
-
-function apiError(code: ErrorCode, error: string, status: number): Response {
-  return json({ code, error, retryable: isRetryableCode(code) }, status);
+function apiError(code: ApiFailureCode, error: string, status: number): Response {
+  return json({ code, error, retryable: API_FAILURES[code].retry }, status);
 }
 
 async function safeText(res: Response): Promise<string> {

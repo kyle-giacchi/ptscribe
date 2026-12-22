@@ -49,13 +49,8 @@ test('editing the transcript after generating marks the note stale', async ({ pa
   await stubNetwork(page);
   await reachBlankReview(page);
 
-  // The empty-state textarea flips to a read-only formatted view once the
-  // transcript is non-empty, so type once, then re-open it via "Edit"
-  // (which pins edit mode) and blur to commit through patchSession → encrypted save.
-  await page.getByPlaceholder(EDITOR_PLACEHOLDER).fill(TRANSCRIPT);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  // Once typed into, the textarea stays open; blur commits through patchSession → encrypted save.
   const editor = page.getByPlaceholder(EDITOR_PLACEHOLDER);
-  await expect(editor).toBeVisible();
   await editor.fill(TRANSCRIPT);
   await editor.blur();
 

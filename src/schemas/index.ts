@@ -7,6 +7,7 @@
  */
 
 import { z } from 'zod';
+import { AI_ERROR_KINDS } from '../services/ai/failures';
 import { APP_DATA_VERSION, UNASSIGNED_PATIENT_ID } from '@/types';
 import { BUILTIN_TEMPLATES } from '@/lib/clinical/templates';
 import { BUILTIN_EXERCISES } from '@/lib/clinical/exercises';
@@ -205,30 +206,14 @@ export const AiErrorCallSchema = z.enum([
 export type AiErrorCall = z.infer<typeof AiErrorCallSchema>;
 
 /**
- * Failure kind for an {@link AiErrorEntry}. The first five mirror the transport
- * `AiErrorKind` (services/ai/errors.ts); the rest are app-level outcomes that
- * look "successful" at the network layer but yield an unusable note.
+ * Failure kind for an {@link AiErrorEntry}: the transport kinds, plus app-level
+ * outcomes that look "successful" at the network layer but yield an unusable note.
  */
 export const AiErrorEntryKindSchema = z.enum([
-  'network',
-  'rate_limit',
-  'auth',
-  'empty',
-  'timeout',
+  ...AI_ERROR_KINDS,
   'parse', // 200 OK but the JSON could not be parsed
   'key_mismatch', // parsed, but returned keys don't match the template
   'blank', // parsed + keys matched, but every section came back empty
-  // BYOK generation (ADR-0009/0010) — persisted so the error log explains a key/auth failure offline.
-  'no_key',
-  'key_rejected',
-  'provider_limited',
-  'signin_required',
-  'service_unavailable',
-  'demo_disabled',
-  'payload_too_large',
-  'output_truncated',
-  'unreachable', // self-hosted endpoint didn't answer (down / CORS / mixed content / private-network block)
-  'model_missing', // self-hosted endpoint is up but doesn't serve the configured model
 ]);
 export type AiErrorEntryKind = z.infer<typeof AiErrorEntryKindSchema>;
 

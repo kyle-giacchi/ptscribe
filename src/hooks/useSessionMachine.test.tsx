@@ -618,6 +618,30 @@ describe('reset-confirm gate', () => {
   });
 });
 
+describe('reset during an AI call', () => {
+  it('cancels the call, discards its late result, and keeps the run spent', async () => {
+    let finish!: (value: never) => void;
+    mockGenerate.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const params = makeParams({ settings: makeSettings({ phiConfirmDismissed: true }) });
+    const { result } = renderHook(() => useSessionMachine(params));
+
+    await act(async () => result.current.actions.generate());
+    await act(async () => result.current.actions.requestReset());
+    await act(async () =>
+      result.current.actions.resolveGate({ kind: 'reset-confirm', outcome: 'confirm' }),
+    );
+    expect(mockGenerate.mock.calls[0]![0].signal?.aborted).toBe(true);
+    expect(params.patchSession).toHaveBeenCalledWith({ generateCount: 1 });
+
+    vi.mocked(params.patchSession).mockClear();
+    await act(async () =>
+      finish({ sections: [], rawText: '', keyReport: { matched: [], returned: [] } } as never),
+    );
+    expect(h.addNote).not.toHaveBeenCalled();
+    expect(params.patchSession).not.toHaveBeenCalled();
+  });
+});
+
 // ── Transcript document + view seeding ──────────────────────────────────────
 
 describe('transcript document', () => {

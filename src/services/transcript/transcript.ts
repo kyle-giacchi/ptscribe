@@ -16,6 +16,8 @@ export interface CapturedAudio {
   blob: Blob;
   /** Text of clips whose audio is gone. It goes before anything transcribed from `blob`. */
   kept: string;
+  /** The clips inside `blob`. One deleted since must not leave the device with it. */
+  clipIds: string[];
 }
 
 /** Which audio is newest, and which audio each whole-visit tier last transcribed. */

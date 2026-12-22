@@ -190,6 +190,7 @@ The guard state (`pendingDelete`, `pendingOverwrite`) is local `useState` in the
 
 - **Do not gate the background pass behind a provider check.** Users without a cloud provider would get no transcript.
 - **Do not skip `runCaptureEnd` for uploads.** It builds the merged, silence-removed audio, which both T2 and "Improve with AI" need. Without it the "Processing audio" screen hangs.
+- **A deleted clip must not leave the device.** The merged audio records its `clipIds`; `runT3` rebuilds it when one is gone. Its words stay in the transcript text.
 - **Do not pre-compute the speed-up.** It is applied to the merged audio only when a cloud pass runs.
 
 ### Machine-tier promotion order
@@ -223,6 +224,10 @@ Rationale: each worker loads a full copy of the whisper-tiny ONNX weights (~40 M
 **Sequential fallback.** When pool size resolves to 1, `transcribeFloat32Parallel` routes through the same single-worker path as the non-parallel `transcribeFloat32`. No special case required — the pool loop with N=1 is equivalent.
 
 **Do not collapse the pool back to a singleton** as a "simplification." Low-end and low-memory devices already get pool size 1 automatically via the formula above. Removing the pool and hardcoding N=1 breaks parallel throughput for capable devices with no benefit to constrained ones. The complexity is load-bearing.
+
+### Overlap rules live in `useSessionActivity`
+
+Which actions wait for the mic, a finishing take, an upload or an AI call is one table in `src/hooks/useSessionActivity.ts`; add new session actions there. Reset does not wait for an AI call: it ends the run, so every AI call must go through `runAiCall` with a `runSignal`, or its late result can refill the reset session.
 
 ### Model cache is app-global and survives every reset path
 

@@ -23,6 +23,7 @@ import {
 } from './configLogic';
 import { canManageMembers } from './orgLogic';
 import type { Env } from './index';
+import { json } from './http';
 
 interface UserConfigBody {
   settings?: unknown;
@@ -79,9 +80,9 @@ async function getUserConfig(
     .where('userId', '=', userId)
     .executeTakeFirst();
 
-  if (!row) return cfgJson({ config: null });
+  if (!row) return json({ config: null });
 
-  return cfgJson({
+  return json({
     config: {
       settings: safeJson(row.settings),
       clinician: safeJson(row.clinician),
@@ -134,7 +135,7 @@ async function putUserConfig(
     )
     .execute();
 
-  return cfgJson({ ok: true, updatedAt });
+  return json({ ok: true, updatedAt });
 }
 
 // ── Org config ─────────────────────────────────────────────────────────────
@@ -154,9 +155,9 @@ async function getOrgConfig(
     .where('orgId', '=', caller.orgId)
     .executeTakeFirst();
 
-  if (!row) return cfgJson({ config: null, canManage: canManageMembers(caller.role) });
+  if (!row) return json({ config: null, canManage: canManageMembers(caller.role) });
 
-  return cfgJson({
+  return json({
     config: {
       policy: safeJson(row.policy) ?? {},
       templates: safeJson(row.templates) ?? [],
@@ -206,7 +207,7 @@ async function putOrgConfig(
     .onConflict((oc) => oc.column('orgId').doUpdateSet({ policy, templates, exercises, updatedAt }))
     .execute();
 
-  return cfgJson({ ok: true, updatedAt });
+  return json({ ok: true, updatedAt });
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -217,13 +218,6 @@ function safeJson(raw: string): unknown {
   } catch {
     return null;
   }
-}
-
-function cfgJson(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
 }
 
 type CfgErrorCode =
@@ -240,5 +234,5 @@ type CfgErrorCode =
   | 'FORBIDDEN';
 
 function cfgError(code: CfgErrorCode, error: string, status: number): Response {
-  return cfgJson({ code, error }, status);
+  return json({ code, error }, status);
 }
