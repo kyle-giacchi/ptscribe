@@ -21,7 +21,8 @@ import { getProvider, isProviderId, PROVIDER_IDS, type ProviderId } from './prov
 import type { ValidateReason } from './providers';
 import { encryptKey, decryptKey, KeyCryptoError, type EncryptedKey } from './keyCrypto';
 import type { Env } from './index';
-import { isRetryableCode } from './apiErrors';
+import { json } from './http';
+import { API_FAILURES } from '../src/services/ai/failures';
 
 interface KeyRow {
   provider: string;
@@ -202,7 +203,7 @@ async function dispatch(
 async function handleGet(store: KeyStore): Promise<Response> {
   const rows = await store.list();
   const byProvider = new Map(rows.map((r) => [r.provider, r]));
-  return keysJson({ keys: PROVIDER_IDS.map((p) => maskRow(p, byProvider.get(p))) });
+  return json({ keys: PROVIDER_IDS.map((p) => maskRow(p, byProvider.get(p))) });
 }
 
 async function handlePut(request: Request, env: Env, store: KeyStore): Promise<Response> {
@@ -225,7 +226,7 @@ async function handlePut(request: Request, env: Env, store: KeyStore): Promise<R
 
   const now = Date.now();
   await store.upsert(provider, enc, now);
-  return keysJson({
+  return json({
     ok: true,
     provider,
     set: true,
@@ -239,7 +240,7 @@ async function handleDelete(request: Request, store: KeyStore): Promise<Response
   const provider = asProvider(new URL(request.url).searchParams.get('provider'));
   if (!provider) return keysError('INVALID_PROVIDER', 'Unknown or missing provider', 400);
   await store.remove(provider);
-  return keysJson({ ok: true, provider, set: false });
+  return json({ ok: true, provider, set: false });
 }
 
 async function handleVerify(request: Request, env: Env, store: KeyStore): Promise<Response> {
@@ -264,7 +265,7 @@ async function handleVerify(request: Request, env: Env, store: KeyStore): Promis
 
   const now = Date.now();
   await store.setVerified(provider, now);
-  return keysJson({ ok: true, provider, set: true, status: 'verified', verifiedAt: now });
+  return json({ ok: true, provider, set: true, status: 'verified', verifiedAt: now });
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -323,13 +324,6 @@ function methodNotAllowed(): Response {
   return keysError('METHOD_NOT_ALLOWED', 'Method not allowed', 405);
 }
 
-function keysJson(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-}
-
 type KeysErrorCode =
   | 'NOT_FOUND'
   | 'METHOD_NOT_ALLOWED'
@@ -344,5 +338,5 @@ type KeysErrorCode =
   | 'NO_KEY';
 
 function keysError(code: KeysErrorCode, error: string, status: number): Response {
-  return keysJson({ code, error, retryable: isRetryableCode(code) }, status);
+  return json({ code, error, retryable: API_FAILURES[code].retry }, status);
 }

@@ -104,12 +104,6 @@ export function PatientDetail() {
 
   function handleDelete() {
     if (!patient) return;
-    if (
-      !confirm(
-        `Remove ${patient.firstName} ${patient.lastName}? All sessions, notes, plans, and audio recordings for this patient will be permanently deleted.`,
-      )
-    )
-      return;
     removePatient(patient.id);
     toast.success('Patient removed');
     navigate('/patients', { replace: true });

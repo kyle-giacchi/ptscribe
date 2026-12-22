@@ -325,6 +325,17 @@ export function CheckingRequirements() {
   const micStreamRef = useRef<MediaStream | null>(null);
   const micAudioCtxRef = useRef<AudioContext | null>(null);
   const micAnimRef = useRef<number>(0);
+  // Bumped on every release, so an attempt still waiting on the prompt gives up.
+  const micAttemptRef = useRef(0);
+
+  const releaseMic = useCallback(() => {
+    micAttemptRef.current += 1;
+    cancelAnimationFrame(micAnimRef.current);
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    void micAudioCtxRef.current?.close();
+    micStreamRef.current = null;
+    micAudioCtxRef.current = null;
+  }, []);
 
   const update = useCallback((id: CheckId, patch: Partial<CheckResult>) => {
     setState((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -334,16 +345,19 @@ export function CheckingRequirements() {
   const runMicCheck = useCallback(async () => {
     async function attempt(): Promise<void> {
       // Clean up any prior attempt before starting fresh.
-      cancelAnimationFrame(micAnimRef.current);
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-      void micAudioCtxRef.current?.close();
-      micStreamRef.current = null;
-      micAudioCtxRef.current = null;
+      releaseMic();
+      const attemptId = micAttemptRef.current;
+      const abandoned = () => micAttemptRef.current !== attemptId;
       setMicBars([]);
 
       update('mic', { status: 'active', detail: 'Requesting access…', fix: undefined });
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // The permission prompt can outlive the page: release the mic at once.
+        if (abandoned()) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         micStreamRef.current = stream;
 
         const track = stream.getAudioTracks()[0];
@@ -377,6 +391,7 @@ export function CheckingRequirements() {
 
         // Wait briefly then classify pass/warn before starting the animation loop.
         await new Promise<void>((r) => setTimeout(r, 400));
+        if (abandoned()) return;
         analyser.getByteFrequencyData(freq);
         const peak = Math.max(...Array.from(freq).map((v) => v / 255));
         if (peak > 0.05) {
@@ -390,6 +405,7 @@ export function CheckingRequirements() {
         }
         tick();
       } catch {
+        if (abandoned()) return;
         update('mic', {
           status: 'fail',
           detail: 'Permission denied — allow the mic in your browser to record',
@@ -398,7 +414,7 @@ export function CheckingRequirements() {
       }
     }
     await attempt();
-  }, [update]);
+  }, [update, releaseMic]);
 
   const runWhisperCheck = useCallback(() => {
     function attempt(): void {
@@ -455,26 +471,18 @@ export function CheckingRequirements() {
   }, []);
 
   // Release mic resources when navigating away or unmounting.
-  useEffect(() => {
-    return () => {
-      cancelAnimationFrame(micAnimRef.current);
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-      void micAudioCtxRef.current?.close();
-    };
-  }, []);
+  useEffect(() => releaseMic, [releaseMic]);
 
   const allPass = CHECK_ORDER.every((id) => state[id].status === 'pass');
 
   const finishGate = useCallback(
     (target: string) => {
       // Stop mic stream before navigating so it doesn't stay open in the background.
-      cancelAnimationFrame(micAnimRef.current);
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-      void micAudioCtxRef.current?.close();
+      releaseMic();
       updateFirstRun({ setupCheckDoneAt: Date.now() });
       navigate(target, { replace: true });
     },
-    [navigate, updateFirstRun],
+    [navigate, updateFirstRun, releaseMic],
   );
 
   const continueTarget = params.get('return') ?? (demo ? `/sessions/${DEMO_SESSION_ID}` : '/today');

@@ -1,20 +1,6 @@
-export type AiErrorKind =
-  | 'network' // offline, fetch TypeError, all retries exhausted on 5xx/408
-  | 'rate_limit' // 429
-  | 'auth' // 401, 403
-  | 'empty' // 200 OK but missing/empty text
-  | 'timeout' // AbortError from our internal timeout (NOT user-initiated cancel)
-  // BYOK generation (ADR-0009/0010) — distinguished by the Worker's response `code`,
-  // not status alone (KEY_REJECTED=401 and PROVIDER_LIMITED=429 collide with auth/rate_limit).
-  | 'no_key' // 402 NO_KEY — no provider key stored for the active provider
-  | 'key_rejected' // 401 KEY_REJECTED — the user's provider rejected their key
-  | 'provider_limited' // 429 PROVIDER_LIMITED — the user's provider rate-limited / out of credit
-  | 'signin_required' // 401 SIGNIN_REQUIRED — not authenticated (BYOK requires a session)
-  | 'service_unavailable' // 503 KEY_ENC_UNAVAILABLE — deterministic server misconfig, not a network blip
-  | 'demo_disabled' // 403 DEMO_DISABLED — cloud transcription is off in demo mode
-  // Self-hosted generation (ADR-0011) — direct browser → endpoint fetch, no Worker.
-  | 'unreachable' // fetch TypeError: server down, CORS, mixed content, or private-network block
-  | 'model_missing'; // 404 — the server is up but doesn't have the configured model
+import { API_FAILURES, type AiErrorKind, type ApiFailureCode } from './failures';
+
+export type { AiErrorKind };
 
 export type AiProvider = 'anthropic' | 'nova' | 'openai' | 'google' | 'local' | 'network';
 
@@ -51,19 +37,10 @@ export function classifyResponse(res: Response, _provider: AiProvider): AiErrorK
   return 'network';
 }
 
-/** Worker `code` → error kind. BYOK codes carry meaning the status can't (401/429
- *  collide), so the response body `code` wins; we fall back to status otherwise. */
-const CODE_TO_KIND: Record<string, AiErrorKind> = {
-  NO_KEY: 'no_key',
-  KEY_REJECTED: 'key_rejected',
-  PROVIDER_LIMITED: 'provider_limited',
-  SIGNIN_REQUIRED: 'signin_required',
-  KEY_ENC_UNAVAILABLE: 'service_unavailable',
-  DEMO_DISABLED: 'demo_disabled',
-};
-
+/** The Worker's body `code` wins over the status (BYOK 401/429 collide with auth and
+ *  rate limit); fall back to status when there is no code we know. */
 export function classifyError(code: string | undefined, res: Response): AiErrorKind {
-  if (code && CODE_TO_KIND[code]) return CODE_TO_KIND[code];
+  if (code && Object.hasOwn(API_FAILURES, code)) return API_FAILURES[code as ApiFailureCode].kind;
   return classifyResponse(res, 'anthropic');
 }
 
@@ -108,6 +85,14 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
         actionLabel: 'Refresh page',
       };
     case 'empty':
+      if (err.provider === 'nova') {
+        return {
+          title: 'No speech found in the recording',
+          description: 'Cloud transcription heard no words. Play the audio back to check it.',
+          action: 'retry',
+          actionLabel: 'Try again',
+        };
+      }
       return {
         title: `${name} returned an empty result`,
         description:
@@ -127,7 +112,7 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
       return {
         title: `No ${name} API key set`,
         description:
-          'Add your provider API key in Settings → AI providers to generate notes. The account also needs billing or credits enabled.',
+          'Add your provider API key in Settings → AI & privacy to generate notes. The account also needs billing or credits enabled.',
         action: 'open_settings',
         actionLabel: 'Open Settings',
       };
@@ -168,6 +153,29 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
         description: 'Cloud transcription is turned off in this demo. Try the on-device option.',
         action: 'retry',
         actionLabel: 'OK',
+      };
+    case 'payload_too_large':
+      return err.provider === 'nova'
+        ? {
+            title: 'Recording is too large',
+            description:
+              'This audio is over the size limit for cloud transcription. Use a shorter recording.',
+            action: 'shorten',
+            actionLabel: 'Try again',
+          }
+        : {
+            title: 'Transcript is too long',
+            description:
+              'This transcript is over the size limit for note generation. Shorten it, then try again.',
+            action: 'shorten',
+            actionLabel: 'Try again',
+          };
+    case 'output_truncated':
+      return {
+        title: 'The note was cut off',
+        description: `The reply from ${name} hit its length limit before the note was complete. Shorten the transcript or use a template with fewer sections.`,
+        action: 'shorten',
+        actionLabel: 'Try again',
       };
     case 'unreachable':
       return {

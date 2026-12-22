@@ -6,11 +6,12 @@ import {
   LOCAL_WHISPER_DEFAULT_MODEL,
   WhisperExhaustedError,
 } from '@/services/ai/client/localWhisper';
-import { applyTierWrite } from '@/services/transcript/promoteTier';
 import { findSpeechRangesML } from '@/lib/audio/vadML';
 import { extractRanges } from '@/lib/audio/silenceTrim';
 import { DEFAULT_VAD_OPTIONS } from '@/lib/audio/vad';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
+import type { CapturedAudio } from '@/services/transcript/transcript';
+import type { TranscriptOwner } from './useTranscript';
 import type { Session, TranscriptChunk } from '@/types';
 
 const LOCAL_CHUNK_SEC = 120; // 2-minute segments — each maps to a real audio timestamp
@@ -111,27 +112,27 @@ export async function transcribeWithLocalWhisper(
 interface Params {
   session: Session | undefined;
   patchSession: (patch: Partial<Session>) => void;
-  setTranscript: (next: string) => void;
-  /** The silence-removed combined audio blob produced by buildMergedAudioForReview. */
-  silencedMergedBlob: Blob | null;
+  /** The combined audio of the last Capture end. */
+  audio: CapturedAudio | null;
+  land: TranscriptOwner['land'];
 }
 
 /**
  * Automatically transcribes the combined session audio using local Whisper
- * once the silence-removed merged blob is available — no user action required.
+ * once a Capture end has produced it — no user action required.
  *
  * Runs at session level (one pass on the full combined clip) rather than
- * per-clip. Results are stored in session.t2Transcript and merged into the
- * active transcript at Tier 2. Cloud (Nova) transcription is a separate
- * explicit action handled by useTranscriptionFlow.
+ * per-clip. The result is reported as Tier 2 through `land`, which decides
+ * whether it becomes the Transcript. Cloud (Nova) transcription is a separate
+ * explicit action handled by useTranscriptSource.
  *
- * Resets and re-runs whenever silencedMergedBlob changes (new clip added).
+ * Resets and re-runs whenever `audio` changes (new clip added).
  */
 export function useBackgroundTranscription({
   session,
   patchSession,
-  setTranscript,
-  silencedMergedBlob,
+  audio,
+  land,
 }: Params): BackgroundT2State {
   const { addNotification } = useNotifications();
   const sessionRef = useRef(session);
@@ -150,8 +151,8 @@ export function useBackgroundTranscription({
   // Bumped by retry timers to re-trigger the effect after each backoff period.
   const [retryTick, setRetryTick] = useState(0);
 
-  // Reset run-guards whenever the combined blob changes so T2 re-runs
-  // automatically after the user adds new clips and calls buildMergedAudioForReview.
+  // Reset run-guards whenever the combined audio changes so T2 re-runs
+  // automatically after the user adds new clips.
   // Aborting first cancels any pass tied to the previous blob; this reset effect
   // runs before the main effect on the same change, so abort-then-recreate is the
   // correct sequence. Phase transitions are driven by the main effect below.
@@ -160,13 +161,13 @@ export function useBackgroundTranscription({
     abortRef.current = null;
     hasRunRef.current = false;
     retryCountRef.current = 0;
-  }, [silencedMergedBlob]);
+  }, [audio]);
 
   // Abort any in-flight pass on unmount so no post-unmount setState occurs.
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    if (!session || !silencedMergedBlob || hasRunRef.current) return;
+    if (!session || !audio || hasRunRef.current) return;
 
     hasRunRef.current = true;
     setPhase('transcribing');
@@ -175,30 +176,13 @@ export function useBackgroundTranscription({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    transcribeWithLocalWhisper(
-      silencedMergedBlob!,
-      (msg) => setProgressLabel(msg),
-      controller.signal,
-    )
+    transcribeWithLocalWhisper(audio.blob, (msg) => setProgressLabel(msg), controller.signal)
       .then((result) => {
         // Pass was superseded (blob changed) or the hook unmounted — drop it
-        // so no stale setTranscript/patchSession/setPhase write occurs.
+        // so no stale land/patchSession/setPhase write occurs.
         if (controller.signal.aborted) return;
         if (result.ok) {
-          // applyTierWrite owns the ordering rule: a fresh T2 may not clobber a
-          // higher tier (T3) that produced output while Whisper was processing.
-          // It also clears editedTranscript so a stale scrub/edit can't shadow
-          // this fresh result.
-          const patch = applyTierWrite(sessionRef.current ?? {}, {
-            tier: 't2',
-            text: result.text,
-          });
-          if (!patch) {
-            setPhase('done');
-            return;
-          }
-          setTranscript(result.text);
-          patchSession(patch);
+          land({ tier: 't2', text: result.text, audio });
           setPhase('done');
         } else if (result.error !== 'Aborted.') {
           // Content error (no speech, too short) — notify and treat as done
@@ -254,10 +238,10 @@ export function useBackgroundTranscription({
         }
       });
 
-    // addNotification is stable; patchSession / setTranscript use functional
-    // updates — safe to omit. retryTick re-triggers after each backoff period.
+    // addNotification is stable; land / patchSession read or merge into the
+    // latest session — safe to omit. retryTick re-triggers after each backoff period.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [silencedMergedBlob, retryTick]);
+  }, [audio, retryTick]);
 
   const retry = useCallback(() => {
     retryCountRef.current = 0;

@@ -22,6 +22,10 @@ interface RunAiCallParams<TResult> {
   busyStatus: Session['status'];
   errorStatus: Session['status'];
   execute: (signal: AbortSignal) => Promise<TResult>;
+  /** Aborted when the session is reset: the call is cancelled and nothing it returns is used. */
+  runSignal: AbortSignal;
+  /** Saved if the run is ended, so a reset does not refund the lifetime cap. */
+  spentPatch: Partial<Session>;
   /** Owns all success-path dispatch/patchSession calls. */
   onSuccess: (result: TResult) => void;
   classifyError: (error: unknown) => AiCallErrorClassification;
@@ -41,6 +45,8 @@ export async function runAiCall<TResult>({
   busyStatus,
   errorStatus,
   execute,
+  runSignal,
+  spentPatch,
   onSuccess,
   classifyError,
 }: RunAiCallParams<TResult>): Promise<void> {
@@ -49,10 +55,16 @@ export async function runAiCall<TResult>({
 
   const controller = new AbortController();
   const abortTimer = setTimeout(() => controller.abort(), AI_CALL_TIMEOUT_MS);
+  const endRun = () => {
+    controller.abort();
+    patchSession(spentPatch);
+  };
+  runSignal.addEventListener('abort', endRun);
   try {
     const result = await execute(controller.signal);
-    onSuccess(result);
+    if (!runSignal.aborted) onSuccess(result);
   } catch (e) {
+    if (runSignal.aborted) return;
     const { dispatchActions, entry, toastMessage } = classifyError(e);
     for (const action of dispatchActions) dispatch(action);
     if (toastMessage) toast.error(toastMessage);
@@ -62,5 +74,6 @@ export async function runAiCall<TResult>({
     });
   } finally {
     clearTimeout(abortTimer);
+    runSignal.removeEventListener('abort', endRun);
   }
 }

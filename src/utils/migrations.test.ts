@@ -1,10 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { migrate } from './migrations';
 import { AppDataSchema, defaultAppData } from '@/schemas';
+import { importBackup } from '@/services/BackupService';
 
 // ─── migrate() guard ──────────────────────────────────────────────────────────
 
 describe('migrate()', () => {
+  it('loads and imports data saved with the removed settings.security block', async () => {
+    const data = defaultAppData();
+    const old = { ...data, settings: { ...data.settings, security: { idleLockMinutes: 10 } } };
+
+    expect(migrate(old).settings).not.toHaveProperty('security');
+    const imported = await importBackup(JSON.stringify(old));
+    expect(imported.ok && imported.data.settings).toEqual(data.settings);
+  });
+
   it('accepts valid v1 data and returns typed AppData', () => {
     const data = defaultAppData();
     const result = migrate(data);
@@ -90,7 +100,6 @@ describe('defaultAppData()', () => {
     const { settings } = defaultAppData();
     expect(settings.ui.theme).toBe('light');
     expect(settings.audio.silenceDetection.enabled).toBe(true);
-    expect(settings.security.idleLockMinutes).toBe(10);
     expect(settings.recordingLimits.maxMinutes).toBe(90);
   });
 

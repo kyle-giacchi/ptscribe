@@ -244,3 +244,17 @@ describe('callAnthropic — retry logic', () => {
     expect(onRetry).toHaveBeenNthCalledWith(1, { attempt: 1, max: 3, reason: 'network' });
   });
 });
+
+describe('callAnthropic — paid failures are not retried', () => {
+  it.each([
+    ['OUTPUT_TRUNCATED', 502, 'output_truncated'],
+    ['GENERATION_TIMEOUT', 504, 'timeout'],
+    ['PAYLOAD_TOO_LARGE', 413, 'payload_too_large'],
+  ] as const)('%s (%i) → kind=%s after one attempt', async (code, status, kind) => {
+    mockApiFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code, error: 'x', retryable: false }), { status }),
+    );
+    await expect(callAnthropic(baseArgs)).rejects.toMatchObject({ kind, attemptsMade: 1 });
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+  });
+});

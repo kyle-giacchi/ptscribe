@@ -4,49 +4,31 @@
 
 ```
 src/
-  services/       DataRepository (localStorage), AudioRepository (IndexedDB),
-                  ai/transcribe.ts (Cloudflare Whisper), ai/generate.ts (Anthropic),
-                  ai/client/localWhisper.ts (client-side Whisper via worker pool)
-  contexts/       AppDataProvider (root) + slice providers (one per domain)
-  hooks/          useRecorder, useLiveTranscript, useRecordingFlow,
-                  useTranscriptionFlow, useGenerationFlow,
-                  useBelowBreakpoint (window-width matcher), useDismissable (Esc + click-outside)
-  pages/          Route-level components — consume hooks/contexts only
-  components/     common/ — AppShell, GlobalTopNav, PatientQuickSearch, TopNavControls (AlertsButton/
-                            VaultPill/ProfileButton — exported for GlobalTopNav reuse),
-                            Sidebar (scoped to /today only), AudioFileInput, ErrorBanner,
-                            ConfirmBanner, Modal, Field
-                  sessions/ — Session page panels:
-                    SessionTopBar (chrome row: back-to-chart, breadcrumb, AddClipButton,
-                      Audio clips toggle, Sign & export),
-                    AddClipButton, ClipsDrawer (right drawer ≥768px / bottom sheet <768px),
-                    RecordingPanel, TranscriptPanel (seekSignal prop drives clip timestamp scroll),
-                    PIIScrubModal (owned usePrivacyFilter; lazy scan + inline diff),
-                    NoteToolbar (Template, Modifier, Copy, Generate/Regenerate), NotePanel,
-                    plus small extracts: ReviewEmptyState,
-                    TranscriptCollapsedTab, ResetSessionModal, UploadProcessingView
-  types/          Domain types (index.ts)
-  schemas/        Zod schemas mirroring types + defaultAppData factory
-  utils/          ids.ts, migrations.ts, downloadFile.ts, markdown.ts
-  lib/            safeStorage.ts, storageKeys.ts, utils.ts, audio/ (VAD, merge, whisper worker)
+  pages/        Route-level components; consume hooks and contexts only
+  components/   By area: sessions/, patients/, new-session/, notes/, settings/, vault/, audio/, ...
+                design/ and ui/ hold the shared primitives; common/ holds app chrome and route guards
+  hooks/        useSessionMachine and its phase hooks, useRecorder, useBackgroundTranscription, ...
+                sessionMachine/ holds the reducer and its types
+  contexts/     AppDataProvider (root) + one slice provider per domain
+  services/     DataRepository (localStorage), AudioRepository (IndexedDB), BackupService,
+                configSync, mergeAppData, ai/, capture/, note/, transcript/
+  lib/          Helpers without app state: audio/, vault/, profile/, pii/, clinical/, storageKeys.ts, ...
+  schemas/      Zod schemas and defaultAppData; the types in types/ are inferred from them
+  utils/        migrations.ts, download.ts
+worker/         Cloudflare Worker: AI proxy, auth, orgs, keys, config sync
 ```
 
 Dependencies flow one way: `pages/components` -> `hooks` -> `contexts` -> `services`. Nothing in `services/` imports from `contexts/` or higher.
 
 ## Shell and navigation
 
-`AppShell` is intentionally thin: `OfflineIndicator` + `GlobalTopNav` + optional demo banner + the routed `<Outlet/>` + `<Toaster/>`. It does **not** render a sidebar, page title, or per-page chrome — those belong to the page.
+`AppShell` is thin: notices, `GlobalTopNav` (hidden in demo mode), the routed `<Outlet/>` and `<Toaster/>`. Page titles and per-page chrome belong to the page.
 
-| Layer                    | Component                                                           | Notes                                                                                                                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App chrome (every route) | `GlobalTopNav` (52 px)                                              | Hamburger overflow menu, brand, primary nav (My Chart, Review queue, Patients, Templates, Settings), `PatientQuickSearch` patient typeahead, `VaultPill`, `AlertsButton`, `ProfileButton`. Hamburger surfaces below 1024 px and the horizontal nav becomes the overflow menu. |
-| Dashboard rail           | `Sidebar`                                                           | Rendered only by `pages/Dashboard.tsx` as a left rail. Hidden below `md` (768 px) and re-surfaced as a drawer behind a hamburger button at the page top.                                                                                                                      |
-| Session chrome           | `SessionTopBar` (56 px)                                             | Back-to-chart link, patient + session breadcrumb, status badge, `AddClipButton`, Audio clips toggle (controls `ClipsDrawer`), Sign & export / Unlock.                                                                                                                         |
-| Session content          | `RecordingPanel` or `NotePanel` + `TranscriptPanel` + `ClipsDrawer` | Two tabs only: `record` and `review`. The legacy `clips` tab is gone — clips live in the inspector drawer.                                                                                                                                                                    |
+- **`GlobalTopNav`** (52 px): Today, Record, Review queue, Patients, Templates, Settings, plus Organization for org members; then `PatientQuickSearch`, `AlertsButton` and `ProfileButton`. Below 1024 px the links move into a hamburger menu.
+- **`SessionTopBar`** (56 px): back-to-chart link, breadcrumb, `AddClipButton`, Audio clips toggle, Sign & export / Unlock.
+- **Session content:** two tabs, `record` and `review`. Clips live in `ClipsDrawer`: a right drawer from 768 px up, a bottom sheet below.
 
-`PatientQuickSearch` listens for ⌘/Ctrl-K to focus the input; results are patient matches (name or primary diagnosis), keyboard-navigable, navigate to `/patients/:id` on enter.
-
-`GlobalTopNav`'s overflow menu and `AddClipButton`'s dropdown both close on Escape and outside-click via the shared `useDismissable` hook. Width-conditional layouts (hamburger surface, transcript auto-collapse, ClipsDrawer bottom-sheet vs side drawer) use `useBelowBreakpoint(maxWidthPx)`. See [style-guide.md — Responsive defaults](style-guide.md#responsive-defaults) for the breakpoint table.
+Menus close on Escape and outside click through `useDismissable`; width-dependent layouts use `useBelowBreakpoint(maxWidthPx)`. Breakpoints are in [DESIGN.md — Responsive defaults](../DESIGN.md#responsive-defaults).
 
 ## Data flow
 
@@ -57,29 +39,26 @@ User action (click / form submit)
       -> AppDataProvider merges slice into AppData, stamps lastModified
         -> scheduleSave fires after 300 ms debounce
           -> DataRepository.save(appData)
-            -> safeLocalStorage.setItem('ptnotes.appData', json)
+            -> safeLocalStorage.setItem(STORAGE_KEYS.appData, json)
 ```
 
-The debounce collapses rapid successive mutations (e.g. typing in a form field) into a single write. On unmount, `AppDataProvider` cancels any pending timer — the last explicit save before unmount is the final state on disk.
+The debounce collapses rapid successive mutations (e.g. typing in a form field) into a single write. A waiting save is flushed when the tab is hidden or closed (and the browser prompts while a save is unfinished). On unmount it is dropped, not flushed, because unmount can follow a vault lock or profile switch. Nothing is saved while an initialized vault is locked.
 
-Audio Blobs follow a parallel path through `AudioRepository` to IndexedDB; only the `audioRef` (= sessionId) lives in `AppData`.
+When another tab writes AppData, a tab with no unsaved changes takes the stored copy. A tab with unsaved changes runs a three-way merge (`src/services/mergeAppData.ts`) by `id` and field, then saves the result.
+
+Audio Blobs follow a parallel path through `AudioRepository` to IndexedDB, keyed by clip id. `AppData` holds only the clip records.
 
 ## Boot sequence
 
-1. `main.tsx` renders `<App />` inside `<StrictMode>`.
-2. `App.tsx` wraps everything in `<ErrorBoundary>` — any uncaught render error shows a "reload" screen rather than a blank page.
-3. `AuthProvider` (BetterAuth) resolves the session. Public routes (`/home`, `/login`, `/auth/callback`) render outside the app provider tree.
-4. `VaultGate` checks for an existing vault. If one exists but is locked it shows the passphrase prompt; if none exists it renders children immediately.
-5. `AppDataProvider` calls `dataRepository.load()` synchronously in the `useState` initializer.
-   - `DataRepository.load()` reads `safeLocalStorage.getItem('ptnotes.appData')`.
-   - Runs `migrate(parsed)` to bring old versions up to current (currently v15).
-   - Runs `AppDataSchema.safeParse(migrated)`. On failure, logs and returns `null`.
-   - `AppDataProvider` falls back to `defaultAppData()` when `load()` returns `null`. The default seeds built-in templates (SOAP, Evaluation, Progress, Discharge) and the built-in exercise library.
-   - For authenticated non-demo users, calls `navigator.storage.persist()` to request durable storage.
-6. Slice providers read their slice from `appData` via `useAppData()`.
-7. `IdleLockProvider` arms a timer (duration from `settings.security.idleLockMinutes`) that calls `vault.lock()` on idle.
-8. `FirstRunGuard` fires a `useEffect` after first render. If `clinician.name` is empty and path is not `/setup`, it redirects to `/setup`.
-9. The Setup wizard collects the clinician's name + credentials (and optional AI keys) and navigates to `/today`.
+The provider order, and why it matters, is in [invariants.md — Provider nesting order](invariants.md#provider-nesting-order).
+
+1. `AuthProvider` resolves the BetterAuth session. Public routes render outside the app provider tree; the rest need sign-in (`RequireAuth`), or in demo mode the 6-digit code (`AppGate`).
+2. `ProfileResolver` picks the active profile, which decides every storage key and the audio database name.
+3. `VaultGate` asks for the passphrase if a vault exists and is locked.
+4. `AppDataProvider` awaits `dataRepository.load()`: read, decrypt, `migrate()`, `AppDataSchema.safeParse`. Missing data gives `defaultAppData()`. Unreadable data is copied to a quarantine key first, and if that copy fails, saving stays blocked so the original is never overwritten.
+5. `FirstRunGuard` sends a clinician without a name to `/setup` (outside demo mode).
+
+Startup also requests durable storage (`navigator.storage.persist()`) for every user.
 
 ## Units and coordinate systems
 
@@ -87,137 +66,136 @@ Audio Blobs follow a parallel path through `AudioRepository` to IndexedDB; only 
 | ---------------------- | ------------------------- | ----------------------------------------------------------------------------------------------- |
 | Dates                  | **ms timestamp (number)** | `Patient.dob`, `Session.date`, `Note.finalizedAt`, `createdAt`/`updatedAt` are `Date.now()` ms. |
 | Durations              | **minutes (number)**      | `Session.durationMin`. Recorder elapsed UI converts ms → mm:ss for display only.                |
-| IDs                    | **UUID v4 string**        | Generated by `newId()` in `src/utils/ids.ts`. Never timestamps.                                 |
-| Audio                  | **Blob in IndexedDB**     | Keyed by `sessionId`. `Session.audioRef = sessionId` is the only AppData reference.             |
+| IDs                    | **UUID v4 string**        | `crypto.randomUUID()` inline. Never timestamps.                                                 |
+| Audio                  | **Blob in IndexedDB**     | Keyed by clip id.                                                                               |
 | Transcript / note body | **string (Markdown)**     | Note sections are plain text; export uses Markdown for downloads.                               |
 
 ## Provider responsibilities
 
-| Provider             | Hook             | Mutators                                                                                                                                                                                                                                                                                                                               |
-| -------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AppDataProvider`    | `useAppData()`   | `updateClinicianSlice`, `updatePatientsSlice`, `updateSessionsSlice`, `updateNotesSlice`, `updateTemplatesSlice`, `updateExercisesSlice`, `updatePlansSlice`, `updateSettingsSlice`, `bulkUpdate`, `resetAll`. Slice updaters accept either a value or `(prev) => next`; returning the same reference short-circuits and skips a save. |
-| `ClinicianProvider`  | `useClinician()` | `updateClinician(patch)`, `setClinician(next)`                                                                                                                                                                                                                                                                                         |
-| `PatientsProvider`   | `usePatients()`  | `addPatient`, `updatePatient`, `removePatient`, `setPatients`                                                                                                                                                                                                                                                                          |
-| `SessionsProvider`   | `useSessions()`  | `addSession`, `updateSession`, `removeSession`, `setSessions`                                                                                                                                                                                                                                                                          |
-| `NotesProvider`      | `useNotes()`     | `addNote`, `updateNote`, `removeNote`, `setNotes`, `finalizeNote(id)`                                                                                                                                                                                                                                                                  |
-| `TemplatesProvider`  | `useTemplates()` | `addTemplate`, `updateTemplate` (no-op for builtins), `removeTemplate` (no-op for builtins), `cloneTemplate(id)`                                                                                                                                                                                                                       |
-| `ExercisesProvider`  | `useExercises()` | `addExercise`, `updateExercise` (no-op for builtins), `removeExercise` (no-op for builtins)                                                                                                                                                                                                                                            |
-| `PlansProvider`      | `usePlans()`     | `addPlan`, `updatePlan`, `removePlan`, `setPlans`                                                                                                                                                                                                                                                                                      |
-| `SettingsProvider`   | `useSettings()`  | `updateSettings`, `updateAi`, `updateAudio`, `updateUi`, `updateSession`, `updateRecordingLimits`, `updateOrgPolicy`, `updateFirstRun`, `setIdleLockMinutes`, `setAutoDeleteAudioAfterDays`, `getPageMode` / `setPageMode` (per-page detail level; persisted directly to `localStorage`, not in `AppData`).                            |
-| `IdleLockProvider`   | —                | No mutators. Reads `settings.security.idleLockMinutes`; calls `vault.lock()` after that many minutes of inactivity. Must be inside `SettingsProvider`.                                                                                                                                                                                 |
-| `AuthProvider`       | `useAuth()`      | Wraps BetterAuth (passkey + magic link, served via Worker at `/api/auth`). Sits at router level, outside the app provider tree. Exposes `isAuthenticated`, `user`, `signOut`.                                                                                                                                                          |
-| `ConfigSyncProvider` | —                | Mounted inside `AppDataProvider`. Pulls non-clinical config from D1 on login and debounce-pushes on change via slice mutators. No mutators of its own. **Zero `/api/config/*` requests for demo/test-user/unauthenticated sessions** (isolation gate). See [Cross-device config sync](#cross-device-config-sync-d1).                   |
-| `OrgConfigProvider`  | `useOrgConfig()` | Read-only org policy + shared template/exercise library (`policy`, `sharedTemplates`, `sharedExercises`, `canManage`, `updateOrgConfig`). Loads only when `currentUser.orgId` is set; demo/no-org isolated. Shared library is never written into AppData.                                                                              |
+Clinical and config slices. Every mutator ends in the matching `updateXSlice` on `AppDataProvider`:
+
+| Provider               | Hook                | Mutators and selectors                                                                                                                      |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AppDataProvider`      | `useAppData()`      | `updateXSlice` per slice, `bulkUpdate`, `resetAll`. Updaters take a value or `(prev) => next`; returning the same reference skips the save. |
+| `ClinicianProvider`    | `useClinician()`    | `setClinician(patch)`                                                                                                                       |
+| `PatientsProvider`     | `usePatients()`     | add / update / remove                                                                                                                       |
+| `SessionsProvider`     | `useSessions()`     | add / update / remove, `setStatus`, `getSession`, `forPatient`                                                                              |
+| `NotesProvider`        | `useNotes()`        | add / update / remove, `finalizeNote`, `unfinalizeNote`, `getNote`, `forPatient`, `forSession`                                              |
+| `TemplatesProvider`    | `useTemplates()`    | add / update / remove (update and remove are no-ops for built-ins), `cloneTemplate`, `getTemplate`                                          |
+| `ExercisesProvider`    | `useExercises()`    | add / update / remove (update and remove are no-ops for built-ins)                                                                          |
+| `PlansProvider`        | `usePlans()`        | add / update / remove, `activePlanForPatient`                                                                                               |
+| `MeasurementsProvider` | `useMeasurements()` | add / update / remove, `forPatient`                                                                                                         |
+| `SettingsProvider`     | `useSettings()`     | `updateSettings` plus one updater per settings group. `getPageMode` / `setPageMode` write straight to `localStorage`, not `AppData`.        |
+
+Not backed by `AppData`:
+
+- **`AuthProvider`** (`useAuth()`) wraps BetterAuth: passkey and magic link, served by the Worker at `/api/auth`.
+- **`NotificationsProvider`** holds in-app alerts.
+- **`ConfigSyncProvider`** has no mutators. See [Cross-device config sync](#cross-device-config-sync-d1).
+- **`OrgConfigProvider`** (`useOrgConfig()`) exposes the org policy and shared library, read-only, for users with an `orgId`.
 
 ## Session flow hooks
 
 `Session.tsx` drives the visit through one orchestrator hook, `useSessionMachine`, which owns the session reducer (`sessionMachineReducer`) and composes the phase hooks below, re-exposing their handlers to the page:
 
-| Hook                  | Owns                                                                                                                                                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useSessionMachine`   | Top-level orchestrator. Reducer-backed session state; composes the phase hooks and surfaces their handlers/flags to `Session.tsx`.                                                                                                   |
-| `useCapturePhase`     | Recording + upload lifecycle: `handleStartRecording`, `handleFinishedRecording`, `handleUploadAudio`. Wires `useRecorder` (WAL chunking, wake lock, VAD T1 segment recorder) to clip/session mutations.                              |
-| `useTranscriptSource` | Transcript-tier resolution: `backgroundT2` (auto local-Whisper pass via `useBackgroundTranscription`), `runT3` (explicit Nova "Improve with AI", capped 1×/session), `revertToLocal`.                                                |
-| `useGeneratePhase`    | AI note generation loop + `finalize`/`unfinalize` + section edits, wired to NoteToolbar/NotePanel.                                                                                                                                   |
-| `useActionGuard`      | Anti-double-tap **cooldown only** (`checkActionGuard`, `recordAction`). Lifetime per-session caps are not tracked here — they persist on the Session (`cloudTranscribeCount`, `generateCount`) so they survive reload/Revert/Unlock. |
+| Hook                  | Owns                                                                                                                                                                                                                                 | Main functions                                                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useSessionMachine`   | Orchestrator: session reducer, workflow gates (confirm dialogs), Finalize and Reset. Composes the hooks below and is all `Session.tsx` sees. Its interface is the `SessionMachineSelectors` / `SessionMachineActions` types.         | `beginRecording`, `stopAndFinish`, `uploadAudio`, `generate` → `proceedGenerate` → `runGenerate`, `finalize` → `doFinalize`, `requestReset` → `doResetSession`, `resolveGate`, `editTranscript`, `applyScrub`                                     |
+| `useCapturePhase`     | Clips from first tap to end of capture: starting, splitting, finishing, uploading and deleting them, and saving their audio. The only subscriber to `RecorderEvent`s.                                                                | `handleStartRecording`, `rotateClip`, `handlePauseResume`, `handleStopAndFinish`, `handleUploadAudio`, `handleDeleteClip`, `endCapture`. One recording's life (start → saved, and its ordering rules) is React-free in `services/capture/take.ts` |
+| `useRecorder`         | One clip's `MediaRecorder`, mic stream, wake lock, `visibilitychange` listener, duration and silence timers. Knows nothing about sessions. Reports through `RecorderEvent`s and `onChunk`.                                           | `start`, `pause`, `resume`, `stop`, `reset`, `teardown`, `finalizeInterrupted`, `subscribeEvents`, `subscribeDuration`, `getDurationSec`                                                                                                          |
+| `useTranscript`       | The Transcript: the only writer of its Session fields and on-screen copy, and the audio of the last Capture end. The rules are pure functions in `services/transcript/transcript.ts`.                                                | `captured`, `land`, `revertToLocal`, `edit`, `commitEdits`, `replaceEdits`                                                                                                                                                                        |
+| `useTranscriptSource` | Whole-visit transcription passes, reported to `useTranscript`: `backgroundT2` (auto local-Whisper pass via `useBackgroundTranscription`), `runT3` (explicit Nova "Improve with AI", capped 1×/session), `revertToLocal`.             | `runT3`, `revertToLocal`, `backgroundT2`                                                                                                                                                                                                          |
+| `useGeneratePhase`    | AI note generation loop + `finalize`/`unfinalize` + section edits, wired to NoteToolbar/NotePanel.                                                                                                                                   | `finalize`, `unfinalize`                                                                                                                                                                                                                          |
+| `useActionGuard`      | Anti-double-tap **cooldown only** (`checkActionGuard`, `recordAction`). Lifetime per-session caps are not tracked here — they persist on the Session (`cloudTranscribeCount`, `generateCount`) so they survive reload/Revert/Unlock. | `checkActionGuard`, `recordAction`                                                                                                                                                                                                                |
+
+The first three are large (about 700–850 lines each). Grep for the function you need and read that range, not the whole file.
 
 `AppDataProvider` owns persistence. Slice providers are thin wrappers that give domain-scoped mutators; they read from `appData` and delegate writes back up via `updateXSlice`.
 
 ## Why slice providers
 
-Each slice provider creates its own React context. A component that only uses `usePatients()` subscribes only to the `patients` slice. When `notes` changes, `PatientsProvider`'s context value does not change, so patient consumers do not re-render.
-
-Without this split, every consumer of a single global context would re-render on any mutation anywhere in the app. The slice model keeps re-renders scoped to the relevant domain.
+Each slice has its own React context, so a change to `notes` does not re-render components that only use `usePatients()`.
 
 ## Storage key namespace
 
-| Store                       | Key / name                                      | Contents                                                                                                                                               |
-| --------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `localStorage`              | `ptnotes.appData`                               | Full `AppData` JSON blob (≤ 5 MB)                                                                                                                      |
-| `localStorage`              | `ptnotes.vault`                                 | Wrapped DEK + KDF params; tab-scoped key only                                                                                                          |
-| IndexedDB (`ptnotes-audio`) | object store `recordings`, key = `clipId`       | Final consolidated audio Blob per clip (written on recorder stop)                                                                                      |
-| IndexedDB (`ptnotes-audio`) | object store `recording_chunks`, key = `clipId` | Per-chunk write-ahead log during recording; cleared after clip save                                                                                    |
-| `localStorage`              | `ptscribe-config-sync:<userId>`                 | Per-user config-sync record `{ hash, localUpdatedAt, serverUpdatedAt }` — LWW version for D1 sync; **not** in `AppData`. Plaintext (no clinical data). |
+Defined in `src/lib/storageKeys.ts`. Every name marked † ends in `:<profileId>` ([Profile-scoped storage](invariants.md#profile-scoped-storage-adr-0007)).
 
-Defined in `src/lib/storageKeys.ts`.
+| Store                       | Key / name                      | Contents                                                             |
+| --------------------------- | ------------------------------- | -------------------------------------------------------------------- |
+| `localStorage`              | `ptnotes.appData` †             | All of `AppData` as one JSON blob, within the browser's ~5 MB budget |
+| `localStorage`              | `ptnotes.appData.corrupt` †     | Quarantined copy of data that could not be read                      |
+| `localStorage`              | `ptnotes.vault` †               | Wrapped data key and KDF parameters                                  |
+| `localStorage`              | `ptscribe-config-sync:<userId>` | Config-sync version record. Plaintext, no clinical data              |
+| IndexedDB `ptnotes-audio` † | `recordings`, by clip id        | The finished audio Blob of each clip                                 |
+| IndexedDB `ptnotes-audio` † | `recording_chunks`, by clip     | Write-ahead log while recording; cleared after the clip is saved     |
 
-When the vault is unlocked, every value in `ptnotes.appData` and the `recordings`/`recording_chunks` IndexedDB stores is round-tripped through AES-GCM via `src/lib/vault/`. The recorder also owns a `'screen'` wake lock and a `visibilitychange` listener for the duration of a clip; both are released on `stop`/`reset`/unmount. Wake lock is best-effort and never blocks recording.
+With the vault set up, `AppData` and both audio stores are encrypted with AES-GCM ([Vault](invariants.md#vault-and-at-rest-encryption)).
 
 ## AI services
 
-### Local-first transcription pipeline
-
-**Every audio clip is auto-transcribed locally first, regardless of the user's configured transcription provider.**
-
-Pipeline (from `src/hooks/useBackgroundTranscription.ts`):
-
-1. `blobToFloat32(blob)` — decode audio blob to 16 kHz mono Float32Array via Web Audio API
-2. `findSpeechRangesML(samples)` — Silero ML VAD extracts speech ranges (non-fatal; falls back to full audio on error)
-3. `extractRanges(samples, ranges)` — strip silence between speech ranges
-4. Fixed 2-minute chunking of the speech-only audio (`LOCAL_CHUNK_SEC = 120`; each chunk maps to a real audio timestamp)
-5. `transcribeFloat32Parallel(chunks, model, onProgress)` — dispatch chunks across a device-capability-sized worker pool
-
-This fires as a background auto-transcription effect (`useBackgroundTranscription`) for every clip that reaches `status: 'ready'` with no `t2Transcript`. Result is stored in both `t2Transcript` and `transcript` so the Review tab populates without user action.
-
-Cloud transcription (Deepgram Nova-3 via Cloudflare Worker) is a **separate, explicit user action** accessed from TranscriptPanel that upgrades the local result. See [invariants.md#local-first-transcription](invariants.md#local-first-transcription) and [invariants.md#worker-pool-and-device-guards](invariants.md#worker-pool-and-device-guards).
+Transcription is local first: [transcription.md](transcription.md) owns that pipeline. This section covers the network side and the models.
 
 ### Worker proxy for cloud services
 
-AI calls flow `browser → our Cloudflare Worker → provider`. Provider credentials are server-side secrets (Worker `env`); the browser never sees them. Each request carries the `AppGate` 6-digit code in the `x-ptscribe-key` header — a friction layer, not authentication.
+Cloud AI calls flow `browser → our Worker (worker/index.ts) → provider`. The browser never holds the shared provider credentials. Self-hosted providers (`local`, `network`) skip the Worker ([ADR-0011](adr/0011-direct-browser-calls-to-self-hosted-llm-endpoints.md)).
 
-| Browser endpoint       | Worker action                                      | Provider              | Default model                               |
-| ---------------------- | -------------------------------------------------- | --------------------- | ------------------------------------------- |
-| `POST /api/transcribe` | Forwards raw audio bytes to the Workers AI binding | Cloudflare Workers AI | `@cf/deepgram/nova-3` (speaker diarization) |
-| `POST /api/generate`   | Forwards JSON to the Anthropic Messages API        | Anthropic Messages    | `claude-sonnet-4-6`                         |
+| Browser endpoint       | Provider                                          | Default model         |
+| ---------------------- | ------------------------------------------------- | --------------------- |
+| `POST /api/transcribe` | Cloudflare Workers AI (`env.AI`)                  | `@cf/deepgram/nova-3` |
+| `POST /api/generate`   | Anthropic, OpenAI or Google, by selected provider | `claude-sonnet-4-6`   |
 
-Wire details:
+Other generation models are listed per provider in `worker/providers/`.
 
-- `/api/transcribe` accepts `Content-Type: application/octet-stream` (raw bytes, no base64). Optional `x-ptscribe-model` and `x-ptscribe-language` headers override defaults. Response is `{ text: string }`. Client retries up to 3 times on network errors or 408/425/429/5xx with delays of 500 ms → 1.5 s → 4 s.
-- `/api/generate` accepts a JSON body forwarded near-verbatim to Anthropic. The Worker injects the API key, `anthropic-version`, and the per-tone-style system-prompt block. Client retries up to 2 times on 429/5xx with delays of 1 s → 3 s.
-- Prompt caching: `callAnthropic` sends `cacheSystem: true` by default — the Worker marks the system prompt with `cache_control: ephemeral` so Anthropic caches it across calls that share the same template.
-- Local development: `vite.config.ts` proxies `/api/*` → `http://localhost:8787` (the wrangler dev server). `npm run dev` and `wrangler dev` run side by side.
-- Provider value `'none'` short-circuits cloud calls so the workflow stays manual (local Whisper still runs, Web Speech for live transcript, hand-edited notes).
-
-The Worker source lives at `worker/index.ts`; secrets are managed via `wrangler secret put` and surfaced as `env.PTSCRIBE_GATE`, `env.ANTHROPIC_API_KEY`, etc. The Workers AI binding (`env.AI`) handles Nova-3 without an explicit token.
+- **Which key:** signed in, the user's personal key, then the org key, else `401`. The shared server key works in demo mode only, behind the `x-ptscribe-key` gate ([ADR-0009](adr/0009-byok-server-held-provider-keys.md)).
+- **`/api/transcribe`** takes raw bytes (`application/octet-stream`), with optional `x-ptscribe-model` and `x-ptscribe-language` headers, and returns `{ text }`.
+- **Retries** (client, 5 s → 10 s → 25 s): generation on 500/502/503/504 and never on 429; transcription also on 408/425. Self-hosted calls wait 2 s, then 4 s.
+- **Timeouts:** 180 s in the client, 170 s for a generation in the Worker, 45 s for Workers AI. Keep the client's longer than the Worker's so the clinician sees the real error.
+- **Prompt caching:** Anthropic calls mark the system prompt `cache_control: ephemeral`, so calls that share a template reuse it.
+- **Local development:** `vite.config.ts` proxies `/api/*` to `http://localhost:8787`.
+- Provider `'none'` disables cloud calls; local Whisper and hand-written notes still work.
 
 **Defense in depth (all server-side, in `worker/index.ts`):**
 
 - **Origin enforcement** — a _missing_ `Origin` header is denied (browsers always send one on `fetch`, so no-Origin implies a script/curl).
-- **Obscurity gate** — `x-ptscribe-key` must equal `sha256(PTSCRIBE_GATE)`, compared in constant time. This is friction, not auth; the real protection is the rate limits below.
-- **Rate limits (KV `env.RATE_LIMIT`)** — pre-gate 20/min/IP, then 10/min and 300/day per IP, plus a 500/day global ceiling (`RATE_LIMIT_PRE_GATE_PER_MIN` / `_PER_MIN` / `_PER_DAY` / `_GLOBAL_PER_DAY`). KV read→increment→write is non-atomic by design (a small over-count at the boundary is acceptable).
-- **Model allowlists** — `ALLOWED_GENERATE_MODELS` and the transcription allowlist reject any model ID before it reaches a provider.
-- **CSP is the local-first boundary** — `connect-src 'self' https://huggingface.co`, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`. A single compromised dependency cannot exfiltrate to an attacker server. The model proxy (`/api/model/*`) is allowlisted to specific HuggingFace repos (`ALLOWED_MODEL_REPOS`) so it can't be abused as an open proxy.
+- **Demo gate** — `x-ptscribe-key` must equal `sha256(PTSCRIBE_GATE)`, compared in constant time. This is friction, not authentication.
+- **Rate limits** — the `ratelimits` bindings `PREGATE_RATE_LIMITER` (20/min) and `API_RATE_LIMITER` (10/min), plus a global 500/day counter in KV (`RATE_LIMIT`). The KV read-then-write is not atomic; a small overcount is accepted.
+- **Model allowlists** — each provider module in `worker/providers/` lists its generation models, and `ALLOWED_TRANSCRIBE_MODELS` lists the transcription ones; both reject any model ID before it reaches a provider.
+- **CSP limits injected code, not where data can go** — `script-src 'self' 'wasm-unsafe-eval'`, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`. `connect-src` allows any `https:` host and loopback `http:` (plain `http:` elsewhere is upgraded or blocked on HTTPS pages; self-hosted AI servers can live anywhere, [ADR-0011](adr/0011-direct-browser-calls-to-self-hosted-llm-endpoints.md)), so it does **not** stop a compromised dependency from sending data to an attacker's server. Pages get the headers from `public/_headers`, Worker responses from `withSecurityHeaders`; `worker/securityHeaders.test.ts` keeps them identical. The model proxy (`/api/model/*`) is allowlisted to specific HuggingFace repos (`ALLOWED_MODEL_REPOS`) so it can't be abused as an open proxy.
 
-**What the AI is allowed to see (the generation bound):** note generation sends only the curated transcript + chosen template + visit type + a small patient-context block (name, derived age, `primaryDiagnosis`). **MRN, ICD-10, prior notes, plan of care, and prior sessions are never injected.** PII scrubbing happens on-device and is clinician-triggered. See [workflows.md — AI prompt shape](workflows.md#ai-prompt-shape) for the exact prompt and the full bound.
+**What the AI may see** is bounded: no name, MRN, ICD-10 code, plan of care or earlier visits. See [workflows.md — AI prompt shape](workflows.md#ai-prompt-shape).
 
 ### What runs where (local-first map)
 
-What runs on-device vs. over the network determines what is _instant_ vs. a _wait_ — the single most important fact for pacing any new UI.
+What runs on-device vs. over the network determines what is _instant_ vs. a _wait_ — the main fact for pacing any new UI.
 
-| Capability                                  | Where                                                 | Network?                                 | UX character                      |
-| ------------------------------------------- | ----------------------------------------------------- | ---------------------------------------- | --------------------------------- |
-| Data read/write + encryption                | Browser (Repository + vault)                          | No                                       | Instant                           |
-| Audio recording, silence-trim, VAD          | Browser (Web Audio + Silero ML VAD)                   | No                                       | Instant / background              |
-| **T2 local Whisper** (canonical transcript) | Browser Web Worker pool                               | No (model fetched once, then IDB-cached) | **Async wait** (seconds–minutes)  |
-| PII scrub (NER)                             | Browser Web Worker                                    | No                                       | Short wait, on demand             |
-| Audio playback                              | Browser (Blob from IndexedDB)                         | No                                       | Instant                           |
-| T1 live preview                             | Worker → Cloudflare Whisper _(or browser Web Speech)_ | Yes                                      | Streams during recording          |
-| T3 Nova ("Improve with AI")                 | Worker → Deepgram                                     | Yes                                      | Async wait, **capped 1×/session** |
-| Note generation                             | Worker → Anthropic                                    | Yes                                      | Async wait, atomic result         |
+| Capability                                  | Where                                              | Network?                                 | UX character                      |
+| ------------------------------------------- | -------------------------------------------------- | ---------------------------------------- | --------------------------------- |
+| Data read/write + encryption                | Browser (Repository + vault)                       | No                                       | Instant                           |
+| Audio recording, silence-trim, VAD          | Browser (Web Audio + Silero ML VAD)                | No                                       | Instant / background              |
+| **T2 local Whisper** (canonical transcript) | Browser Web Worker pool                            | No (model fetched once, then IDB-cached) | **Async wait** (seconds–minutes)  |
+| PII scrub (NER)                             | Browser Web Worker                                 | No                                       | Short wait, on demand             |
+| Audio playback                              | Browser (Blob from IndexedDB)                      | No                                       | Instant                           |
+| T1 live preview                             | Browser Web Worker _(or opt-in Web Speech)_        | No _(Web Speech: browser vendor)_        | Lags speech by a few seconds      |
+| T3 Nova ("Improve with AI")                 | Worker → Deepgram                                  | Yes                                      | Async wait, **capped 1×/session** |
+| Note generation                             | Worker → chosen provider, or the user's own server | Yes                                      | Async wait, atomic result         |
 
-The app is usable **fully offline** except the three explicitly-networked actions (T1 live, T3 Nova, note generation). Design loading/empty states around the two real waits — the **T2 auto-pass** (between Capture and Curate) and **Generate** — not around generic "fetching data" spinners.
+Once signed in with the models cached, only T3 and cloud note generation need the network. Design loading/empty states around the two real waits — the **T2 auto-pass** (between Capture and Curate) and **Generate** — not around generic "fetching data" spinners.
 
 ### AI model catalog
 
-| Model                         | Provider                      | Where it runs           | Purpose                                                                                                                                             |
-| ----------------------------- | ----------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@cf/deepgram/nova-3`         | Cloudflare Workers AI         | Cloudflare edge         | Cloud transcription with speaker diarization (default; Whisper variants `@cf/openai/whisper`, `@cf/openai/whisper-large-v3-turbo` also allowlisted) |
-| `Xenova/whisper-tiny.en`      | HuggingFace / Transformers.js | Browser Web Worker      | Local (on-device) transcription (~40 MB ONNX; default `model.onnx`, no `dtype` needed)                                                              |
-| `Xenova/bert-base-NER` (INT8) | HuggingFace / Transformers.js | Browser Web Worker      | On-device PII scrubbing, default (`dtype: 'q8'` → `onnx/model_quantized.onnx`, ~90 MB)                                                              |
-| `openai/privacy-filter` (Q4)  | HuggingFace / Transformers.js | Browser Web Worker      | On-device PII scrubbing, backup via `settings.session.piiModel` (`dtype: 'q4'`, ~875 MB; practical only after IDB cache)                            |
-| `claude-sonnet-4-6`           | Anthropic                     | Cloudflare Worker proxy | Structured note generation                                                                                                                          |
+| Model                         | Provider                      | Where it runs           | Purpose                                                                                                                                                                          |
+| ----------------------------- | ----------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@cf/deepgram/nova-3`         | Cloudflare Workers AI         | Cloudflare edge         | Cloud transcription with speaker diarization (default; Whisper variants `@cf/openai/whisper`, `@cf/openai/whisper-large-v3-turbo`, `@cf/openai/whisper-sherpa` also allowlisted) |
+| `Xenova/whisper-tiny.en`      | HuggingFace / Transformers.js | Browser Web Worker      | Local (on-device) transcription (~40 MB ONNX; default `model.onnx`, no `dtype` needed)                                                                                           |
+| `Xenova/bert-base-NER` (INT8) | HuggingFace / Transformers.js | Browser Web Worker      | On-device PII scrubbing, default (`dtype: 'q8'` → `onnx/model_quantized.onnx`, ~90 MB)                                                                                           |
+| `openai/privacy-filter` (Q4)  | HuggingFace / Transformers.js | Browser Web Worker      | On-device PII scrubbing, backup via `settings.session.piiModel` (`dtype: 'q4'`, ~875 MB; practical only after IDB cache)                                                         |
+| `claude-sonnet-4-6`           | Anthropic                     | Cloudflare Worker proxy | Structured note generation                                                                                                                                                       |
 
-**Model file delivery + caching** — browser worker fetch interceptor checks IndexedDB (`ptscribe-model-cache`) first; on miss it requests `/api/model/{org}/{model}/resolve/main/{file}`. The Worker (`handleModelFile`) serves from the R2 bucket `ptnotes-models` if present, else proxies from HuggingFace and writes back to R2 (fire-and-forget). R2 keys mirror the HuggingFace URL path so the interceptor can derive them directly. The app works without seeding (first user per file pays the HuggingFace cold-download); pre-seed with `npx tsx scripts/seed-r2-models.ts` (Whisper) and `python scripts/convert-privacy-filter.py` (privacy filter). Verify with `wrangler r2 object list ptnotes-models --prefix "<org>/<model>"`.
+Other generation models are listed per provider in `worker/providers/`.
+
+**Model file delivery + caching** — both ML workers fetch through `createModelFetch` (set up in `transformersEnv.ts`), which checks IndexedDB (`ptscribe-model-cache`) first; on miss it requests `/api/model/{org}/{model}/resolve/main/{file}`, then HuggingFace directly if that fails. The Worker (`handleModelFile`) serves from the R2 bucket `ptnotes-models` if present, else proxies from HuggingFace and writes back to R2 (fire-and-forget). R2 keys mirror the HuggingFace URL path so the URL maps to them directly. The app works without seeding (first user per file pays the HuggingFace cold-download); pre-seed with `npx tsx scripts/seed-r2-models.ts` (Whisper) and `python scripts/convert-privacy-filter.py` (privacy filter). Verify with `wrangler r2 object list ptnotes-models --prefix "<org>/<model>"`.
+
+**ONNX runtime delivery** — separate from the weights: the runtime ships as hashed static assets. Whisper and PII share the asyncify build (WebGPU and CPU), gzipped to stay under Cloudflare's 25 MiB per-asset limit; VAD uses the plain CPU build. Rules: [invariants.md](invariants.md#model-cache-is-app-global-and-survives-every-reset-path).
 
 ## Cross-device config sync (D1)
 
@@ -231,7 +209,7 @@ What syncs:
 | `clinician` profile                          | AppData             | ✅            | `user_config` |
 | custom (`builtin:false`) templates/exercises | AppData             | ✅            | `user_config` |
 | built-in templates/exercises                 | regenerated locally | ❌ never sent | —             |
-| `patients`/`sessions`/`notes`/`plans`, audio | AppData / IndexedDB | ❌ **never**  | —             |
+| all patient-linked slices, audio             | AppData / IndexedDB | ❌ **never**  | —             |
 | org profile / policy / shared library        | D1                  | ✅            | `org_config`  |
 
 Data flow (client side):
@@ -252,9 +230,3 @@ Reconciliation is **blob-level last-write-wins**. The config version (`updatedAt
 `OrgConfigProvider` loads `GET /api/config/org` when `currentUser.orgId` is set and exposes `{ policy, sharedTemplates, sharedExercises, canManage, updateOrgConfig() }`. Org templates/exercises stay **in this context, read-only** — they are merged in-place at the consumption surfaces (Templates, Exercises, NewSession, Session) and never written into AppData.
 
 Worker side: `worker/config.ts` handles `GET/PUT /api/config/{user,org}` (org PUT behind `requireManager`); `worker/configLogic.ts` holds the pure validation (size cap, forbidden-key scan, LWW, builtin stripping). The route is session-authenticated like `/api/org/*` — **no `x-ptscribe-key` gate**. Shared worker plumbing (`worker/db.ts` `makeDb`, `worker/caller.ts` `resolveCaller`/`requireManager`/`getSessionUserId`) is reused across org and config routes.
-
-## Schema validation
-
-`AppDataSchema` in `src/schemas/index.ts` is a Zod object schema that mirrors every field in `AppData`. It is the single source of truth for what a valid persisted state looks like. `DataRepository.load()` calls `AppDataSchema.safeParse` — never `parse` (which throws). On failure it returns `null` and lets `AppDataProvider` reset to defaults rather than crashing.
-
-JSON imports from the Settings page must follow the same pattern: validate with `AppDataSchema.safeParse` before merging into state via `bulkUpdate`.

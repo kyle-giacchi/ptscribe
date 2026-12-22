@@ -12,7 +12,7 @@ interface NotePanelProps {
   /**
    * True when the note was generated from inputs (transcript / template /
    * modifiers) that have since changed. Surfaces a banner prompting the
-   * clinician to regenerate. Suppressed once the note is finalized.
+   * clinician to regenerate; worded differently once the note is finalized.
    */
   isStale?: boolean;
   onSectionChange: (key: string, body: string) => void;
@@ -58,7 +58,7 @@ function NotePanelImpl({ patient, note, template, isStale, onSectionChange }: No
       )}
 
       {/* Stale banner — note no longer matches the current transcript/template/modifiers */}
-      {isStale && !note?.finalized && (
+      {isStale && (
         <div
           className="flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm"
           style={{
@@ -68,8 +68,9 @@ function NotePanelImpl({ patient, note, template, isStale, onSectionChange }: No
           }}
         >
           <AlertTriangle size={12} strokeWidth={2} style={{ flexShrink: 0 }} />
-          Generated from an earlier version of the transcript — regenerate to sync, or finalize
-          as-is.
+          {note?.finalized
+            ? 'Out of date: signed from an earlier version of the transcript. Unlock to regenerate.'
+            : 'Generated from an earlier version of the transcript — regenerate to sync, or finalize as-is.'}
         </div>
       )}
 

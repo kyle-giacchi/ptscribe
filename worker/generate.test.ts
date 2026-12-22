@@ -228,3 +228,30 @@ describe('demo vs prod session gating', () => {
     expect((await readBody(res)).code).toBe('SIGNIN_REQUIRED');
   });
 });
+
+describe('incomplete and slow replies', () => {
+  beforeEach(() => {
+    mockGetSession.mockResolvedValue({ user: { id: 'u1' } });
+    mockDbRows.user_api_keys = [
+      { userId: 'u1', provider: 'anthropic', ciphertext: 'ct', iv: 'iv' },
+    ];
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('cut-off reply with no text → OUTPUT_TRUNCATED (not EMPTY_TEXT), not retryable', async () => {
+    stubUpstream(200, { content: [], stop_reason: 'max_tokens' });
+    const res = await worker.fetch(genReq(VALID), makeEnv(), ctx);
+    expect(res.status).toBe(502);
+    expect(await readBody(res)).toMatchObject({ code: 'OUTPUT_TRUNCATED', retryable: false });
+  });
+
+  it('timeout → GENERATION_TIMEOUT, not retryable (no second paid call)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockRejectedValue(new DOMException('timed out', 'TimeoutError')),
+    );
+    const res = await worker.fetch(genReq(VALID), makeEnv(), ctx);
+    expect(res.status).toBe(504);
+    expect(await readBody(res)).toMatchObject({ code: 'GENERATION_TIMEOUT', retryable: false });
+  });
+});

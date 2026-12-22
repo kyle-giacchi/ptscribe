@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { HardDriveDownload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Eyebrow, PtButton, SurfaceCard } from '@/components/design';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { useSessions } from '@/contexts/SessionsProvider';
 import { clearWhisperModelCache } from '@/services/ai/client/localWhisper';
 
 export function OnDeviceModelCard() {
   const { sessions } = useSessions();
   const [modelBusy, setModelBusy] = useState(false);
+  const [pendingClear, setPendingClear] = useState(false);
 
-  async function handleClearModel() {
+  async function handleClearModel(confirmed: boolean) {
     // Guard: never pull the model out from under an in-flight session. The
     // model cache is app-global (see ADR-0002), so re-downloading mid-transcribe
     // would break the active worker.
@@ -20,13 +22,8 @@ export function OnDeviceModelCard() {
       );
       return;
     }
-    if (
-      !confirm(
-        'Clear the on-device transcription model and download it again (~150 MB)? Your patients, sessions, and notes are not affected.',
-      )
-    ) {
-      return;
-    }
+    setPendingClear(!confirmed);
+    if (!confirmed) return;
     setModelBusy(true);
     const t = toast.loading('Re-downloading on-device model…');
     try {
@@ -42,7 +39,7 @@ export function OnDeviceModelCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 10 }}>
-        <Eyebrow>On-device model</Eyebrow>
+        <Eyebrow>Transcription model</Eyebrow>
         <p
           style={{
             fontSize: 'var(--text-sm)',
@@ -51,21 +48,27 @@ export function OnDeviceModelCard() {
             lineHeight: 1.5,
           }}
         >
-          The local Whisper transcription model (~150 MB) is downloaded once and cached on this
-          device — it persists across sessions, reloads, and resets, so you only download it again
-          if you choose to. Clear and re-download it if transcription stops working or you suspect
-          the cached files are corrupt.
+          Transcribes recordings in your browser. It downloads once and stays on this device.
+          Re-download it only if transcription stops working.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <PtButton
             variant="ghost"
             iconLeft={<HardDriveDownload size={14} strokeWidth={2} />}
             disabled={modelBusy}
-            onClick={handleClearModel}
+            onClick={() => void handleClearModel(false)}
           >
             {modelBusy ? 'Re-downloading…' : 'Clear & re-download model'}
           </PtButton>
         </div>
+        {pendingClear && (
+          <ConfirmBanner
+            message="Clear the on-device transcription model and download it again? Your patients, sessions, and notes are not affected."
+            confirmLabel="Yes, re-download"
+            onCancel={() => setPendingClear(false)}
+            onConfirm={() => void handleClearModel(true)}
+          />
+        )}
       </div>
     </SurfaceCard>
   );

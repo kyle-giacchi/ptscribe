@@ -7,6 +7,7 @@
  */
 
 import { z } from 'zod';
+import { AI_ERROR_KINDS } from '../services/ai/failures';
 import { APP_DATA_VERSION, UNASSIGNED_PATIENT_ID } from '@/types';
 import { BUILTIN_TEMPLATES } from '@/lib/clinical/templates';
 import { BUILTIN_EXERCISES } from '@/lib/clinical/exercises';
@@ -205,28 +206,14 @@ export const AiErrorCallSchema = z.enum([
 export type AiErrorCall = z.infer<typeof AiErrorCallSchema>;
 
 /**
- * Failure kind for an {@link AiErrorEntry}. The first five mirror the transport
- * `AiErrorKind` (services/ai/errors.ts); the rest are app-level outcomes that
- * look "successful" at the network layer but yield an unusable note.
+ * Failure kind for an {@link AiErrorEntry}: the transport kinds, plus app-level
+ * outcomes that look "successful" at the network layer but yield an unusable note.
  */
 export const AiErrorEntryKindSchema = z.enum([
-  'network',
-  'rate_limit',
-  'auth',
-  'empty',
-  'timeout',
+  ...AI_ERROR_KINDS,
   'parse', // 200 OK but the JSON could not be parsed
   'key_mismatch', // parsed, but returned keys don't match the template
   'blank', // parsed + keys matched, but every section came back empty
-  // BYOK generation (ADR-0009/0010) — persisted so the error log explains a key/auth failure offline.
-  'no_key',
-  'key_rejected',
-  'provider_limited',
-  'signin_required',
-  'service_unavailable',
-  'demo_disabled',
-  'unreachable', // self-hosted endpoint didn't answer (down / CORS / mixed content / private-network block)
-  'model_missing', // self-hosted endpoint is up but doesn't serve the configured model
 ]);
 export type AiErrorEntryKind = z.infer<typeof AiErrorEntryKindSchema>;
 
@@ -377,10 +364,12 @@ export const NoteSchema = z.object({
   editedAfterFinalizedCount: z.number().int().optional(),
   modifiers: SessionModifiersSchema.optional(),
   generatedFromTranscript: z.string().optional(),
+  /** Replaces `generatedFromTranscript` at Finalize when it equals the kept transcript. */
+  generatedFromTranscriptHash: z.string().optional(),
   /**
    * Per-visit exercise log. Never sent to the AI, never part of staleness, and
    * never written into `sections`. Survives regeneration because generation
-   * patches only sections/templateId/format/modifiers/generatedFromTranscript.
+   * patches only sections/templateId/format/modifiers/generatedFromTranscript(Hash).
    */
   activities: NoteActivitiesSchema.optional(),
   createdAt: z.number().int(),
@@ -586,15 +575,6 @@ export const AudioSettingsSchema = z.object({
 });
 export type AudioSettings = z.infer<typeof AudioSettingsSchema>;
 
-export const SecuritySettingsSchema = z.object({
-  /**
-   * Minutes of user inactivity before the vault auto-locks. `0` disables
-   * auto-lock; default `10`.
-   */
-  idleLockMinutes: z.number().int().min(0).max(120),
-});
-export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
-
 export const SessionWorkflowSettingsSchema = z.object({
   /**
    * When true, "Stop & finish" chains stop → transcribe → generate → copy in one
@@ -681,7 +661,6 @@ export type ThemeMode = z.infer<typeof ThemeModeSchema>;
 export const SettingsSchema = z.object({
   ai: AISettingsSchema,
   audio: AudioSettingsSchema,
-  security: SecuritySettingsSchema,
   session: SessionWorkflowSettingsSchema,
   recordingLimits: RecordingLimitsSettingsSchema,
   orgPolicy: OrgPolicySettingsSchema,
@@ -766,7 +745,6 @@ export function defaultAppData(): AppData {
         silenceDetection: { enabled: true, sensitivity: 'medium', padMs: 400 },
         speedUp: { enabled: true, speed: 1.25 },
       },
-      security: { idleLockMinutes: 10 },
       session: { autoFinish: false, webSpeechEnabled: false, phiConfirmDismissed: false },
       recordingLimits: {
         softWarnAtMinutes: 75,

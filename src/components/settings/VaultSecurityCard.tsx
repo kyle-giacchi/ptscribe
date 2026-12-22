@@ -6,7 +6,7 @@ export function VaultSecurityCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 12 }}>
-        <Eyebrow>Vault &amp; security</Eyebrow>
+        <Eyebrow>Encryption passphrase</Eyebrow>
         <p
           style={{
             fontSize: 'var(--text-sm)',
@@ -15,8 +15,8 @@ export function VaultSecurityCard() {
             lineHeight: 1.5,
           }}
         >
-          Your data on this device is encrypted with your passphrase. The key lives in this tab and
-          is cleared when you close it. Use Lock now if you need to hand the device over.
+          Your data on this device is encrypted with this passphrase. Closing the tab locks it. Use
+          Lock now before handing the device to someone else.
         </p>
         <ChangePassphraseForm />
         <div>

@@ -4,7 +4,8 @@ import type { ID, Note, SessionModifiers } from '@/types';
  * Staleness tracking for generated notes (CONTEXT.md §Note staleness).
  *
  * A note records the exact inputs it was generated from — the transcript text
- * (`generatedFromTranscript`), the `templateId`, and the `modifiers` snapshot.
+ * (`generatedFromTranscript`, or its hash once Finalize compacted it), the
+ * `templateId`, and the `modifiers` snapshot.
  * The transcript is never frozen ("locked") in the UI; instead these pure
  * helpers compare the live inputs against the note's snapshot so the app can:
  *   - disable a no-op Regenerate (inputs unchanged), and
@@ -22,7 +23,37 @@ interface NoteInputs {
   modifiers?: SessionModifiers;
 }
 
-type NoteSnapshot = Pick<Note, 'generatedFromTranscript' | 'templateId' | 'modifiers'>;
+type NoteSnapshot = Pick<
+  Note,
+  'generatedFromTranscript' | 'generatedFromTranscriptHash' | 'templateId' | 'modifiers'
+>;
+
+/**
+ * cyrb53 plus length: synchronous change detection, not a security hash. The
+ * staleness helpers are pure and sync, which rules out `crypto.subtle`.
+ */
+export function hashTranscript(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${text.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
+}
+
+function transcriptMatches(note: NoteSnapshot, transcript: string): boolean {
+  if (note.generatedFromTranscript !== undefined) {
+    return transcript === note.generatedFromTranscript;
+  }
+  if (note.generatedFromTranscriptHash !== undefined) {
+    return hashTranscript(transcript) === note.generatedFromTranscriptHash;
+  }
+  return transcript === '';
+}
 
 const EMPTY_MODIFIERS: SessionModifiers = {
   clinicalDetail: [],
@@ -58,7 +89,7 @@ function canonicalModifiers(m: SessionModifiers | undefined): string {
 export function noteMatchesInputs(note: NoteSnapshot | undefined, current: NoteInputs): boolean {
   if (!note) return false;
   return (
-    current.transcript === (note.generatedFromTranscript ?? '') &&
+    transcriptMatches(note, current.transcript) &&
     (current.templateId ?? '') === (note.templateId ?? '') &&
     canonicalModifiers(current.modifiers) === canonicalModifiers(note.modifiers)
   );

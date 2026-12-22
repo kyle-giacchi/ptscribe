@@ -10,14 +10,14 @@ import type {
   ProviderModelDescriptor,
   ProviderRequest,
 } from './types';
-import { composeSystem, mapValidateStatus } from './shared';
+import { composeSystem, DEFAULT_MAX_OUTPUT_TOKENS, mapValidateStatus } from './shared';
 
-// MODEL CATALOG — confirmed 2026-06-02 (owner: 2.5 pro/flash + 2.0 flash),
-// ordered recommended-first.
+// MODEL CATALOG — stable models per Google's docs, 2026-12-22, ordered
+// recommended-first. Retiring an id? Map it in providerCatalog's RETIRED_MODELS.
 const MODELS: ProviderModelDescriptor[] = [
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (recommended)' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (fastest)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (recommended)' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (fastest)' },
 ];
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -32,8 +32,8 @@ function buildRequest(input: BuildRequestInput): ProviderRequest {
       systemInstruction: { parts: [{ text: finalSystem }] },
       contents: [{ role: 'user', parts: [{ text: input.user }] }],
       generationConfig: {
-        maxOutputTokens: input.maxTokens ?? 2048,
-        temperature: input.temperature ?? 0.2,
+        maxOutputTokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+        // No temperature: Google deprecated sampling parameters for these models.
       },
     }),
   };
@@ -46,6 +46,11 @@ function extractText(json: unknown): string {
   return (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
 }
 
+function isTruncated(json: unknown): boolean {
+  const data = json as { candidates?: { finishReason?: string }[] };
+  return data.candidates?.[0]?.finishReason === 'MAX_TOKENS';
+}
+
 export const googleAdapter: ProviderAdapter = {
   id: 'google',
   label: 'Google',
@@ -55,6 +60,7 @@ export const googleAdapter: ProviderAdapter = {
   keyHint: 'AIza…',
   buildRequest,
   extractText,
+  isTruncated,
   // Gemini's key is a query param, not a header — probeValidate's header path
   // doesn't apply, so call the models-list endpoint directly.
   validateKey: async (apiKey) => {

@@ -23,3 +23,19 @@ export async function requestPersistentStorage(): Promise<boolean | null> {
     return null;
   }
 }
+
+/**
+ * Whether a blob of `bytes` fits in what is left of the origin's quota: 'full'
+ * above 90% of the free space, 'low' above 80%. 'ok' when there is no estimate.
+ */
+export async function checkStorageRoom(bytes: number): Promise<'ok' | 'low' | 'full'> {
+  try {
+    const est = await navigator.storage.estimate();
+    const available = (est.quota ?? 0) - (est.usage ?? 0);
+    if (available > 0 && bytes > available * 0.9) return 'full';
+    if (available > 0 && bytes > available * 0.8) return 'low';
+  } catch {
+    /* Estimate unavailable — let the save try. */
+  }
+  return 'ok';
+}

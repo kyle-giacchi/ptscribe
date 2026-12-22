@@ -96,7 +96,8 @@ export function useWebSpeechTranscript(): UseWebSpeechTranscript {
       rec.interimResults = true;
       rec.lang = 'en-US';
       rec.onresult = (e) => {
-        if (!isMountedRef.current) return;
+        // A stopped instance can still deliver results after the next one starts.
+        if (!isMountedRef.current || recRef.current !== rec) return;
         let interim = '';
         let appended = '';
         const startIdx = Math.max(e.resultIndex, nextFinalIdxRef.current);
@@ -119,16 +120,16 @@ export function useWebSpeechTranscript(): UseWebSpeechTranscript {
         setInterimText(interim);
       };
       rec.onerror = (ev) => {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || recRef.current !== rec) return;
         setError(ev.error || 'speech error');
       };
       rec.onend = () => {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || recRef.current !== rec) return;
         setListening(false);
         setInterimText('');
       };
-      rec.start();
       recRef.current = rec;
+      rec.start();
       setListening(true);
     },
     [Ctor],

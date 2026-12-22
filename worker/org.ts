@@ -25,6 +25,7 @@ import {
 import { makeDb, type AppDb } from './db';
 import { resolveCaller, requireManager } from './caller';
 import type { Env } from './index';
+import { json } from './http';
 
 // ── DB-backed acceptance ────────────────────────────────────────────────────
 
@@ -161,9 +162,9 @@ async function handleValidateToken(
     .where('token', '=', body.token)
     .executeTakeFirst();
 
-  if (!row) return orgJson({ valid: false, consumed: false });
-  if (row.consumedAt !== null) return orgJson({ valid: false, consumed: true });
-  if (row.expiresAt < Date.now()) return orgJson({ valid: false, consumed: false });
+  if (!row) return json({ valid: false, consumed: false });
+  if (row.consumedAt !== null) return json({ valid: false, consumed: true });
+  if (row.expiresAt < Date.now()) return json({ valid: false, consumed: false });
 
   // If the authenticated user is already assigned to an org, surface that.
   // If their tenantId points to a deleted org (orphaned), auto-repair by clearing it.
@@ -183,7 +184,7 @@ async function handleValidateToken(
         .executeTakeFirst();
 
       if (orgRow) {
-        return orgJson({ valid: true, consumed: false, alreadyInOrg: true });
+        return json({ valid: true, consumed: false, alreadyInOrg: true });
       }
       // Orphaned tenantId — org no longer exists; clear it so the user can proceed.
       await db
@@ -194,7 +195,7 @@ async function handleValidateToken(
     }
   }
 
-  return orgJson({ valid: true, consumed: false, orgName: row.orgName ?? undefined });
+  return json({ valid: true, consumed: false, orgName: row.orgName ?? undefined });
 }
 
 async function handleCreateOrg(
@@ -245,37 +246,70 @@ async function handleCreateOrg(
   const orgId = crypto.randomUUID();
   const now = Date.now();
 
-  // Create org and assign owner first; consume token last so it remains valid on any failure.
-  await db
-    .insertInto('organization')
-    .values({
-      id: orgId,
-      name: org.name,
-      contactEmail: org.contactEmail,
-      phone: org.phone,
-      createdAt: now,
-    })
-    .execute();
-
-  // Conditional update: only succeeds if tenantId is still NULL (guards concurrent submissions).
-  const userUpdate = await db
-    .updateTable('user')
-    .set({ tenantId: orgId, role: 'owner' })
-    .where('id', '=', userId)
-    .where('tenantId', 'is', null)
-    .executeTakeFirst();
-
-  if ((userUpdate.numUpdatedRows ?? 0n) === 0n) {
-    // A concurrent request assigned an org between our check and this write — roll back.
-    await db.deleteFrom('organization').where('id', '=', orgId).execute();
-    return orgError('ALREADY_IN_ORG', 'User already in an org', 409);
-  }
-
-  await db
+  // Claim the token before creating anything, so concurrent submissions can't both use it.
+  const claim = await db
     .updateTable('org_invite_token')
     .set({ consumedAt: now })
     .where('token', '=', token)
-    .execute();
+    .where('consumedAt', 'is', null)
+    .executeTakeFirst();
+
+  if ((claim.numUpdatedRows ?? 0n) === 0n) {
+    return orgError('TOKEN_CONSUMED', 'Token already used', 400);
+  }
+
+  // Undo for failures up to owner assignment. Order matters: a failed step stops
+  // the rest, so no user is left pointing at a deleted org.
+  const undo = async () => {
+    try {
+      // The owner update can throw after being applied.
+      await db
+        .updateTable('user')
+        .set({ tenantId: null, role: 'owner' })
+        .where('id', '=', userId)
+        .where('tenantId', '=', orgId)
+        .execute();
+      await db.deleteFrom('organization').where('id', '=', orgId).execute();
+      await db
+        .updateTable('org_invite_token')
+        .set({ consumedAt: null })
+        .where('token', '=', token)
+        .where('consumedAt', '=', now)
+        .execute();
+    } catch {
+      // Swallowed so the original failure is what the caller sees.
+    }
+  };
+
+  try {
+    await db
+      .insertInto('organization')
+      .values({
+        id: orgId,
+        name: org.name,
+        contactEmail: org.contactEmail,
+        phone: org.phone,
+        createdAt: now,
+      })
+      .execute();
+
+    // Conditional update: only succeeds if tenantId is still NULL (guards concurrent submissions).
+    const userUpdate = await db
+      .updateTable('user')
+      .set({ tenantId: orgId, role: 'owner' })
+      .where('id', '=', userId)
+      .where('tenantId', 'is', null)
+      .executeTakeFirst();
+
+    if ((userUpdate.numUpdatedRows ?? 0n) === 0n) {
+      // A concurrent request assigned an org between our check and this write.
+      await undo();
+      return orgError('ALREADY_IN_ORG', 'User already in an org', 409);
+    }
+  } catch (err) {
+    await undo();
+    throw err;
+  }
 
   // Persist initial invites as member invites, then email them.
   const seen = new Set<string>();
@@ -303,7 +337,7 @@ async function handleCreateOrg(
     ctx.waitUntil(sendOrgInviteEmail(env, email, org.name, role));
   }
 
-  return orgJson({ ok: true, orgId });
+  return json({ ok: true, orgId });
 }
 
 async function handleListMembers(
@@ -337,7 +371,7 @@ async function handleListMembers(
     .execute();
 
   const now = Date.now();
-  return orgJson({
+  return json({
     org,
     yourRole: caller.role,
     canManage: canManageMembers(caller.role),
@@ -439,7 +473,7 @@ async function handleInvite(
   }
 
   ctx.waitUntil(sendOrgInviteEmail(env, email, org.name, role));
-  return orgJson({ ok: true, invite: { id: inviteId, email, role, createdAt: now, expiresAt } });
+  return json({ ok: true, invite: { id: inviteId, email, role, createdAt: now, expiresAt } });
 }
 
 async function handleResendInvite(
@@ -484,7 +518,7 @@ async function handleResendInvite(
     .execute();
 
   ctx.waitUntil(sendOrgInviteEmail(env, invite.email, org.name, invite.role));
-  return orgJson({ ok: true, expiresAt });
+  return json({ ok: true, expiresAt });
 }
 
 async function handleRevokeInvite(
@@ -516,7 +550,7 @@ async function handleRevokeInvite(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('INVITE_NOT_FOUND', 'No pending invite found', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 async function handleChangeRole(
@@ -552,7 +586,7 @@ async function handleChangeRole(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('MEMBER_NOT_FOUND', 'Member not found, or is the owner', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 async function handleRemoveMember(
@@ -587,17 +621,10 @@ async function handleRemoveMember(
   if ((res.numUpdatedRows ?? 0n) === 0n) {
     return orgError('MEMBER_NOT_FOUND', 'Member not found, or is the owner', 404);
   }
-  return orgJson({ ok: true });
+  return json({ ok: true });
 }
 
 // ── Response helpers ──────────────────────────────────────────────────────
-
-function orgJson(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-}
 
 type OrgErrorCode =
   | 'METHOD_NOT_ALLOWED'
@@ -622,5 +649,5 @@ type OrgErrorCode =
   | 'MEMBER_NOT_FOUND';
 
 function orgError(code: OrgErrorCode, error: string, status: number): Response {
-  return orgJson({ code, error }, status);
+  return json({ code, error }, status);
 }

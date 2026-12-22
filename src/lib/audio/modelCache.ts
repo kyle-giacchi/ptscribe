@@ -105,3 +105,57 @@ export async function ensureCacheVersion(): Promise<void> {
     // best-effort
   }
 }
+
+const HF_HOST = 'https://huggingface.co';
+
+/** The SPA fallback answers unknown paths with HTML and a 200; that is never a model file. */
+const isModelFile = (res: Response) =>
+  res.ok && !res.headers.get('Content-Type')?.startsWith('text/html');
+
+/**
+ * Cache-first fetch for model files: IndexedDB, then our Worker (`modelHost`),
+ * then HuggingFace if the Worker has no copy. Other URLs pass straight through.
+ */
+export function createModelFetch(modelHost: string, fetchImpl: typeof fetch) {
+  // A stale weight from an old CACHE_VERSION must be evicted before any read.
+  const cacheReady = ensureCacheVersion();
+
+  return async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (!url.startsWith(`${modelHost}/`)) return fetchImpl(input, init);
+
+    await cacheReady;
+    const cached = await cacheGet(url);
+    if (cached) {
+      return new Response(cached.buffer, {
+        headers: {
+          'Content-Type': cached.contentType,
+          'Content-Length': String(cached.buffer.byteLength),
+        },
+      });
+    }
+
+    let response = await fetchImpl(input, init);
+    if (!isModelFile(response)) {
+      const fallback = await fetchImpl(HF_HOST + url.slice(modelHost.length), init).catch(
+        () => null,
+      );
+      if (fallback) response = fallback;
+    }
+
+    // transformers probes sizes with `Range: bytes=0-0`; caching that reply would
+    // store one byte as the whole file.
+    const partial = response.status !== 200 || new Headers(init?.headers).has('Range');
+    if (partial || !isModelFile(response) || !response.body) return response;
+
+    // Tee so transformers streams the download (its progress events depend on it)
+    // while the other branch fills the cache. A broken download rejects, uncached.
+    const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
+    const [forModel, forCache] = response.body.tee();
+    void new Response(forCache)
+      .arrayBuffer()
+      .then((buffer) => cachePut(url, { buffer, contentType }))
+      .catch(() => {});
+    return new Response(forModel, { status: 200, headers: response.headers });
+  };
+}

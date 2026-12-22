@@ -4,13 +4,10 @@ const pipelineMock = vi.fn();
 
 vi.mock('@huggingface/transformers', () => ({
   pipeline: (...args: unknown[]) => pipelineMock(...args),
-  env: {
-    remoteHost: '',
-    useBrowserCache: false,
-    allowLocalModels: false,
-    backends: { onnx: { wasm: {} } },
-  },
 }));
+vi.mock('./transformersEnv', () => ({ loadOrtRuntime: async () => {} }));
+
+const gpuWith = (adapter: object | null) => ({ requestAdapter: async () => adapter });
 
 /**
  * Covers issue 02's WebGPU→WASM fallback branch in getPipeline(): the case most
@@ -44,8 +41,20 @@ describe('whisper.worker backend selection', () => {
     expect(pipelineMock.mock.calls[0][2]).toMatchObject({ device: 'wasm' });
   });
 
+  it('goes straight to wasm when WebGPU is offered without a usable adapter', async () => {
+    Object.defineProperty(navigator, 'gpu', { value: gpuWith(null), configurable: true });
+    pipelineMock.mockResolvedValue({});
+    await import('./whisper.worker');
+
+    self.onmessage!({ data: { id: 4, type: 'preload', model: 'x' } } as MessageEvent);
+    await vi.waitFor(() => expect(pipelineMock).toHaveBeenCalled());
+
+    expect(pipelineMock).toHaveBeenCalledTimes(1);
+    expect(pipelineMock.mock.calls[0][2]).toMatchObject({ device: 'wasm' });
+  });
+
   it('uses webgpu when navigator.gpu is present and init succeeds', async () => {
-    Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+    Object.defineProperty(navigator, 'gpu', { value: gpuWith({}), configurable: true });
     pipelineMock.mockResolvedValue({});
     await import('./whisper.worker');
 
@@ -62,7 +71,7 @@ describe('whisper.worker backend selection', () => {
   });
 
   it('falls back to wasm when the webgpu attempt throws', async () => {
-    Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+    Object.defineProperty(navigator, 'gpu', { value: gpuWith({}), configurable: true });
     pipelineMock.mockRejectedValueOnce(new Error('no adapter')).mockResolvedValueOnce({});
     await import('./whisper.worker');
 

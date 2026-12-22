@@ -8,18 +8,18 @@ export function DiagnosticsCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 10 }}>
-        <Eyebrow>Diagnostics</Eyebrow>
+        <Eyebrow>Troubleshooting</Eyebrow>
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-pt-text-3)', margin: 0 }}>
-          Re-run the pre-flight setup checks — browser support, microphone, on-device model, and
-          storage. Useful when audio capture or transcription isn&apos;t working.
+          Recording or transcription not working? Check your browser, microphone, transcription
+          model and storage.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <PtButton
             variant="ghost"
             iconLeft={<Activity size={14} strokeWidth={2} />}
-            onClick={() => navigate('/setup-check?return=/settings')}
+            onClick={() => navigate('/setup-check?return=/settings/data')}
           >
-            Run diagnostics
+            Run setup check
           </PtButton>
         </div>
       </div>

@@ -1,116 +1,74 @@
 # CLAUDE.md — PTScribe
 
-**PTScribe** is a note-taking + transcription app for physical therapists, modeled on Heidi-style "record the visit, get a structured note." All clinical data stays on-device (`localStorage` + IndexedDB). Tracks patients, sessions (audio + transcript + generated note), customizable templates, an exercise library, and per-patient plans of care. Headline workflow: open a session → record (or dictate) → transcribe → generate a structured note (Anthropic) → finalize. Transcription has two paths: **cloud** (`@cf/deepgram/nova-3` via Cloudflare Workers AI, with speaker diarization) and **local** (on-device `Xenova/whisper-tiny.en` via `@huggingface/transformers` in a Web Worker). A Cloudflare Worker serves as the AI proxy (`/api/*`) and auth backend (`/api/auth`); it never stores clinical data.
+**PTScribe** is a note-taking + transcription app for physical therapists, modeled on Heidi-style "record the visit, get a structured note." Headline workflow: open a session → record (or upload) → transcribe → curate → generate a structured note → finalize. All clinical data stays on-device (`localStorage` + IndexedDB). A Cloudflare Worker is the AI proxy, the auth backend, and the D1 store for accounts, orgs, API keys and non-clinical config; it never stores clinical data.
 
 ## Before editing
 
-1. **Read [CONTEXT.md](CONTEXT.md) for the shared vocabulary.** It is the glossary for the core workflow (Capture → Curate → Generate → Finalize) and the canonical names for clinician-facing concepts (curated transcript, note staleness, Improve with AI, Scrub PII, Modifiers, audio retention, demo mode, etc.). Use these terms in code, UI, and PRs. If you find code or docs using older names, treat CONTEXT.md as the source of truth for _vocabulary_. Note: CONTEXT.md describes the intended workflow — some sections (14-day audio sweep, Modifiers, demo namespace) are not yet fully implemented; check the code before assuming they exist. (The old "locked transcript / unlock-destroys-Note" model was **replaced** by the lighter [Note staleness](CONTEXT.md#note-staleness) model — there is no transcript lock.)
-2. **Read [docs/invariants.md](docs/invariants.md) first.** It lists the non-obvious rules (single-write-path persistence, provider nesting, slice mutator pattern, schema validation at boundaries, built-in template/exercise guards, Worker-proxied AI calls, vault encryption boundary, recorder lifecycle, etc.). The Quick lookup table below and the [Documentation](#documentation) section are the nav hub — read targeted section ranges instead of whole files.
-3. Run `npm run dev` (http://localhost:8080) and try the feature in a browser before reporting a task as complete.
+1. **Read [CONTEXT.md](CONTEXT.md) for the shared vocabulary.** It is the glossary for the core workflow (Capture → Curate → Generate → Finalize). Use its terms in code, UI, and PRs; where code or docs use older names, CONTEXT.md wins on _vocabulary_. It describes the intended workflow, and one part is not built: dropping per-clip audio at Finalize and keeping a combined Blob for 14 days. What works today is `purgeFinalizedAudio`: at boot, if `Settings.retention.autoDeleteAudioAfterDays` is set, it deletes the clip audio of sessions finalized more than that many days ago.
+2. **Read the section of [docs/invariants.md](docs/invariants.md) that covers what you are changing.** It lists the non-obvious rules that break things silently.
+3. Run `npm run dev` (http://localhost:8080) and try the feature in a browser before reporting a task as complete. AI routes also need `npm run dev:worker` (port 8787).
 
 ## Quick lookup
 
-| Question                                 | Answer / Pointer                                                                                                                                                                                                                                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where do mutations write?                | `component → slice provider mutator → AppDataProvider.updateXSlice → DataRepository.save` ([invariants.md:25](docs/invariants.md#single-write-path))                                                                                                                                                                |
-| Where does audio live?                   | IndexedDB (`ptnotes-audio` / `recordings`) via `AudioRepository`. `Session.audioRef = sessionId`. Never localStorage.                                                                                                                                                                                               |
-| What unit are dates?                     | ms timestamp (`number`) — `Date.now()`-style                                                                                                                                                                                                                                                                        |
-| What unit is `Session.durationMin`?      | Minutes (number)                                                                                                                                                                                                                                                                                                    |
-| Adding a new domain field?               | Add it to the Zod schema — types are `z.infer`red. 3-step ripple: schema → defaultAppData → migration ([invariants.md:111](docs/invariants.md#type-changes-ripple))                                                                                                                                                 |
-| Where does load-time validation happen?  | `DataRepository.load()` calls `safeParse()` on `AppDataSchema` once ([invariants.md:48](docs/invariants.md#schema-validation-at-boundaries))                                                                                                                                                                        |
-| Which hook for which slice?              | Provider/mutator table at [architecture.md:58](docs/architecture.md#provider-responsibilities)                                                                                                                                                                                                                      |
-| Built-in templates / exercises?          | Provider-level guards make `update`/`remove` no-ops when `builtin: true`. UI shows Clone, not Edit. ([invariants.md:73](docs/invariants.md#built-in-entities))                                                                                                                                                      |
-| Default cloud transcription model?       | `@cf/deepgram/nova-3` (Cloudflare Workers AI, speaker diarization) via `/api/transcribe`. Allowlisted Whisper variants available in Settings.                                                                                                                                                                       |
-| Default local transcription model?       | `Xenova/whisper-tiny.en` — see `src/services/ai/client/localWhisper.ts`. Model files served from R2 at `/api/model/*`; falls back to HuggingFace if R2 is empty. Pre-populate with `npx tsx scripts/seed-r2-models.ts`.                                                                                             |
-| Default note generation model?           | `claude-sonnet-4-6` (Anthropic) via `/api/generate`; the browser never sees provider credentials.                                                                                                                                                                                                                   |
-| All models, caching strategy, R2 seeding | [architecture.md — AI model catalog](docs/architecture.md#ai-model-catalog) — catalog, download/IDB/R2 layers, `dtype: 'q8'` requirement for privacy filter, seeding runbook                                                                                                                                        |
-| ID generation?                           | `crypto.randomUUID()` inline; never timestamps                                                                                                                                                                                                                                                                      |
-| Where is data encrypted?                 | Inside `DataRepository` (AppData) and `AudioRepository` (audio Blobs + chunks). AES-GCM via `src/lib/vault/`. ([invariants.md — Vault](docs/invariants.md#vault-and-at-rest-encryption))                                                                                                                            |
-| Who owns the wake lock during recording? | `useRecorder` — released on stop/reset/error/unmount. ([invariants.md — Recorder lifecycle](docs/invariants.md#recorder-lifecycle-wake-lock--visibility))                                                                                                                                                           |
-| Demo mode build flag?                    | `VITE_DEMO_MODE=false` to disable. Default is **ON** — auto-unlocks vault with a hardcoded passphrase, skips first-run wizard, seeds a demo patient. **Cloud transcription (Nova) is hard-disabled in demo mode**; T2 local Whisper and Anthropic note generation remain on. Must be `false` for production builds. |
-| Cloud transcription cap per session?     | **1** total Nova call per session, lifetime. Counter persists with the Session entity and is not reset by Revert, Unlock, reload, or any client action. Consumed by "Improve with AI" or the T2-failure dialog's cloud option. See [CONTEXT.md §Cloud-transcription cap](CONTEXT.md#cloud-transcription-cap).       |
+| Question                       | Answer / Pointer                                                                                                                                                                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where do mutations write?      | `component → slice provider mutator → AppDataProvider.updateXSlice → DataRepository.save` ([Single write path](docs/invariants.md#single-write-path))                                                                               |
+| Which hook for which slice?    | [architecture.md — Provider responsibilities](docs/architecture.md#provider-responsibilities)                                                                                                                                       |
+| Where does audio live?         | IndexedDB via `AudioRepository`, one Blob per **clip id**. Never localStorage.                                                                                                                                                      |
+| What are the storage keys?     | Always suffixed with the active profile id. Use `STORAGE_KEYS` / `audioDbName()`, never a literal ([Profile-scoped storage](docs/invariants.md#profile-scoped-storage-adr-0007))                                                    |
+| Units?                         | Dates are ms timestamps (`number`); `Session.durationMin` is minutes; IDs are `crypto.randomUUID()` inline, never timestamps                                                                                                        |
+| Adding a domain field?         | Edit the Zod schema; types are `z.infer`red. There is no migration ladder, so read [Type changes ripple](docs/invariants.md#type-changes-ripple) first                                                                              |
+| Default transcription models?  | Local (automatic, every session): `Xenova/whisper-tiny.en`. Cloud ("Improve with AI"): `@cf/deepgram/nova-3` via `/api/transcribe`, **1 call per session, lifetime** ([cap](CONTEXT.md#cloud-transcription-cap))                    |
+| Note generation providers?     | `anthropic` (default, `claude-sonnet-4-6`), `openai`, `google` via `/api/generate`; `local` / `network` call the user's own server directly                                                                                         |
+| Which key does generation use? | Signed in: personal key → org key → blocked. The shared server key and `x-ptscribe-key` gate serve demo mode only ([ADR-0009](docs/adr/0009-byok-server-held-provider-keys.md))                                                     |
+| Models, caching, R2 seeding    | [architecture.md — AI model catalog](docs/architecture.md#ai-model-catalog)                                                                                                                                                         |
+| Demo mode?                     | `VITE_DEMO_MODE` (client) defaults to **ON**; must be `false` for a production build. `DEMO_MODE` (Worker var) is its server-side twin. Demo auto-unlocks the vault, skips setup, seeds a patient, and disables cloud transcription |
+| Is sign-in required?           | Yes, outside demo mode ([ADR-0010](docs/adr/0010-mandatory-auth-gate.md))                                                                                                                                                           |
+| Auth email not arriving?       | Without the `RESEND_API_KEY` secret, `worker/email.ts` logs the link instead of sending it ([ADR-0004](docs/adr/0004-passkey-primary-auth-with-magic-link-bootstrap.md))                                                            |
 
-## Environment
+## Environment and commands
 
-- **Shell: PowerShell** (Windows 11). Use PowerShell syntax in all shell commands — `$env:VAR`, backtick line continuation, `$null` not `/dev/null`. Bash is available via the Bash tool but PowerShell is the default shell.
-
-## Commands
+**Shell: PowerShell** (Windows 11). Use PowerShell syntax (`$env:VAR`, `$null`); Bash is available through the Bash tool.
 
 Standard scripts are in `package.json`. The non-obvious ones:
 
 ```
-npm run test:e2e   Playwright on its own port (8090) with demo mode forced on. Pre-push runs it; pre-commit runs lint-staged + typecheck + vitest.
-npm run typecheck  tsc --noEmit -p tsconfig.app.json  <- NOT root tsconfig.json
-
-npx tsx scripts/seed-r2-models.ts   Pre-populate R2 with Whisper model files (run once before first deploy)
+npm run test:e2e   Playwright on its own port (8090) with demo mode forced on. Pre-push runs format:check, then this; pre-commit runs lint-staged + typecheck + vitest.
+npm run typecheck  App, then Worker (typecheck:app, typecheck:worker). Stops at the first failure, so app errors hide Worker errors. Root tsconfig.json checks nothing.
+npm run db:migrate Local D1 only. Never add --remote without reading invariants.md on remote migrations: 0002 drops the auth tables.
 ```
-
-## Stack
-
-See [README.md](README.md) for the full stack overview. Key agent-relevant details:
-
-- AI calls go through our Cloudflare Worker proxy (`/api/transcribe`, `/api/generate`) — provider credentials are server-side secrets; the browser never sees them.
-- Local Whisper transcription runs entirely in the browser via a Web Worker (`src/lib/audio/whisper.worker.ts`). Model files are served from R2 at `/api/model/*`, with a HuggingFace fallback. The fetch interceptor in the worker caches files in IDB after first download.
-- Auth (BetterAuth with passkey + magic link) is served by the Worker at `/api/auth`. Transactional email (`worker/email.ts`) sends via **Resend**; it requires the `RESEND_API_KEY` secret + an `EMAIL_FROM` on a Resend-verified domain (DKIM/SPF). **Without `RESEND_API_KEY` set it falls back to `console.warn`** (the link is logged, not emailed) — fine for local dev, but the secret must be set before enabling auth in production. See ADR-0004.
-- Org management (create org, validate invite token) is handled at `/api/org/**`.
 
 ## Documentation
 
-`CONTEXT.md` (glossary) + this file's [Quick lookup](#quick-lookup) table are the nav hub — there is no separate index file. The maintained doc set is deliberately small; branch out sparingly. Pinpoint-read by section; don't pull whole files. See [ADR-0005](docs/adr/0005-documentation-taxonomy.md) for the taxonomy rationale.
+Read by section, not whole files. The set is deliberately small: fold new material into these files instead of adding one ([ADR-0005](docs/adr/0005-documentation-taxonomy.md)).
 
-**Glossary (read first for naming)**
-
-- [CONTEXT.md](CONTEXT.md) — shared vocabulary for the core workflow; the glossary, not a spec.
-
-**Technical reference**
-
-- [docs/invariants.md](docs/invariants.md) — non-obvious rules; read before any cross-cutting edit
-- [docs/architecture.md](docs/architecture.md) — provider tree, data flow, storage, AI services + model catalog, security/local-first boundaries, units
-- [docs/workflows.md](docs/workflows.md) — domain model (entities, AI prompt shape) + end-to-end workflows and state machines
-- [docs/transcription.md](docs/transcription.md) — transcription pipeline: cloud vs local paths, VAD, chunking, T1/T2/T3 tiers
-- [docs/style-guide.md](docs/style-guide.md) — UI conventions
-- [CODING_STANDARDS.md](CODING_STANDARDS.md) — review-time judgement rules; read when reviewing a diff
-
-**Product strategy**
-
-- [PRODUCT.md](PRODUCT.md) — purpose, brand, design principles, and the two anchor personas (Dana, Marcus)
-
-**Decisions & other**
-
-- [docs/adr/](docs/adr/) — Architecture Decision Records (hard-to-reverse, surprising-without-context choices)
-- [docs/analysis/](docs/analysis/) — isolated one-off, point-in-time work (reviews, cost studies, content drafts); date-stamped, **not** maintained reference — see its README
-- [docs/superpowers/specs/](docs/superpowers/specs/) — design specs (untracked)
+- [CONTEXT.md](CONTEXT.md) — glossary
+- [docs/invariants.md](docs/invariants.md) — non-obvious rules
+- [docs/architecture.md](docs/architecture.md) — layers, providers, data flow, storage, Worker, model catalog, config sync
+- [docs/workflows.md](docs/workflows.md) — entities, AI prompt shape, state machines, end-to-end flows
+- [docs/transcription.md](docs/transcription.md) — the T1/T2/T3/Edited tiers
+- [DESIGN.md](DESIGN.md) — UI design: visual identity, tokens, layout, components, accessibility
+- [PRODUCT.md](PRODUCT.md) — purpose, brand, personas
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) — judgement rules for reviewing a diff
+- [docs/adr/](docs/adr/) — decisions, kept as history; old names there are expected
+- Local only, gitignored: `docs/analysis/` (dated one-offs), `docs/superpowers/` (plans, specs), `.scratch/<feature-slug>/` (issues and PRDs; triage labels `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)
 
 ## Git workflow
 
 - Default branch for all feature/design/bugfix/refactor work: **`main`**.
-- Only touch `cloudflare-deployment` when explicitly asked ("push to cloudflare", "deploy this", "update the cloudflare branch"). To propagate: `git checkout cloudflare-deployment && git merge main && git push` (fast-forward expected — that branch is `main` + two deploy-config commits).
-- Deploy-config changes (`wrangler.jsonc`, `.github/workflows/deploy.yml`) go on `cloudflare-deployment` directly.
+- Only touch `cloudflare-deployment` when explicitly asked ("push to cloudflare", "deploy this", "update the cloudflare branch"). To propagate: `git checkout cloudflare-deployment && git merge main && git push`.
+- GitHub Actions is disabled at the repo level, so pushing deploys nothing. The live path is `npm run deploy` from `cloudflare-deployment`, also only when asked.
 - Files under `docs/superpowers/plans/` and `docs/superpowers/specs/` stay **untracked** — do not commit them.
 
 ## Hard rules
 
-- **All clinical data is client-side.** `AppData` lives in `localStorage`; audio lives in IndexedDB. Do not add a server-side database, telemetry, or analytics that exfiltrates session content. The Cloudflare Worker is a proxy only — it never stores or logs clinical data.
-- **AI calls go through our Worker proxy — except self-hosted endpoints.** Whisper and Anthropic are reached via `POST /api/transcribe` and `POST /api/generate` on our Cloudflare Worker; provider credentials are server-side secrets the browser never sees. Requests carry `sha256(PTSCRIBE_GATE)` in `x-ptscribe-key` (obscurity gate — abuse caps live server-side). Settings still surfaces a HIPAA disclaimer because data still leaves the device. **The one exception:** the `local` / `network` generation providers call the user's own OpenAI-compatible server directly from the browser — no Worker, no gate header, `credentials: 'omit'`. There is no credential to protect, and proxying PHI through our infrastructure would defeat the point. See [ADR-0011](docs/adr/0011-direct-browser-calls-to-self-hosted-llm-endpoints.md).
-- **Single write path.** Components/hooks never touch `localStorage` or IndexedDB directly — go through a slice provider mutator → `updateXSlice` → `DataRepository.save()`, or through `AudioRepository` for audio Blobs.
-- **Validate only at I/O boundaries.** `AppDataSchema.safeParse()` runs on load and on JSON import. Skip it for in-memory state.
-- **Built-ins are read-only.** Templates and exercises with `builtin: true` cannot be edited or deleted at the provider level — UI offers Clone instead.
-- **Encryption is enforced inside the Repository layer.** When the vault is unlocked, `DataRepository` and `AudioRepository` round-trip every byte through AES-GCM. Do not add a second persistence path that bypasses them. Tab close evicts the in-memory key; there is no passphrase recovery. ([invariants.md — Vault](docs/invariants.md#vault-and-at-rest-encryption))
-- **Recorder owns wake lock + visibility.** `useRecorder` holds a `'screen'` wake lock and a `visibilitychange` listener for the lifetime of each clip; both must be released on every exit path (stop, reset, error, unmount). ([invariants.md — Recorder lifecycle](docs/invariants.md#recorder-lifecycle-wake-lock--visibility))
-- **Console calls are DEV-only.** All `console.error/warn` calls are wrapped in `if (import.meta.env.DEV)` — Vite tree-shakes them out of production builds. Never add bare console calls.
-- **Vault is tab-lifetime only — no idle-lock.** Clinicians mid-visit are never interrupted by a vault prompt. If you introduce an idle relock, it must define WAL-chunk behavior during the locked window. ([invariants.md — Vault](docs/invariants.md#vault-and-at-rest-encryption))
-- **Cloud transcription is hard-disabled in demo mode.** The "Improve with AI" action and the T2-failure dialog's cloud option must both be unavailable when `VITE_DEMO_MODE=true`. T2 local Whisper and Anthropic generation remain enabled.
-
-## Agent skills
-
-### Issue tracker
-
-Issues and PRDs live as local markdown under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Five canonical roles using default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Multi-context layout — `CONTEXT-MAP.md` at root pointing to per-context `CONTEXT.md` files. See `docs/agents/domain.md`.
+- **All clinical data is client-side.** Do not add server-side storage, telemetry, or analytics that could carry session content. The Worker never stores or logs clinical data. D1 config sync carries non-clinical config only, built in one place: `projectUserConfig`.
+- **AI calls go through our Worker proxy — except self-hosted endpoints.** The browser never holds the shared provider credentials. The `local` / `network` providers call the user's own OpenAI-compatible server directly, with no Worker and `credentials: 'omit'`, because proxying PHI through our infrastructure would defeat the point ([ADR-0011](docs/adr/0011-direct-browser-calls-to-self-hosted-llm-endpoints.md)). Settings keeps its HIPAA disclaimer because cloud paths still send data off the device.
+- **Single write path.** Components/hooks never touch `localStorage` or IndexedDB directly — go through a slice provider mutator, or `AudioRepository` for audio Blobs.
+- **Validate only at I/O boundaries.** `AppDataSchema.safeParse()` runs on load and on import, never on in-memory state.
+- **Built-ins are read-only.** Templates and exercises with `builtin: true` cannot be edited or deleted at the provider level; the UI offers Clone.
+- **Encryption is enforced inside the Repository layer.** Do not add a persistence path that bypasses `DataRepository` / `AudioRepository`. Tab close evicts the in-memory key; only the passphrase or the recovery code reopens the vault. ([Vault](docs/invariants.md#vault-and-at-rest-encryption))
+- **No idle-lock.** Clinicians mid-visit are never interrupted by a vault prompt. An idle relock would have to define WAL-chunk behavior while locked.
+- **Recorder owns wake lock + visibility.** `useRecorder` must release both on every exit path: stop, reset, error, unmount. ([Recorder lifecycle](docs/invariants.md#recorder-lifecycle-wake-lock--visibility))
+- **Console calls are DEV-only.** Wrap `console.error/warn` in `if (import.meta.env.DEV)`.
+- **Cloud transcription is hard-disabled in demo mode.** Local Whisper and note generation stay on.

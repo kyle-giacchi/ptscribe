@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Eyebrow, SegmentedControl } from '@/components/design';
 import { IOSInstallBanner } from '@/components/settings/IOSInstallBanner';
@@ -30,15 +29,33 @@ import { Exercises } from '@/pages/Exercises';
  */
 const TABS = [
   {
-    value: 'app',
-    label: 'App settings',
-    description: 'Clinician profile, appearance, recording, and your local data.',
+    value: 'profile',
+    label: 'Profile',
+    description: 'Your details for exported notes, display preferences, and plan.',
+    maxWidth: 720,
+  },
+  {
+    value: 'recording',
+    label: 'Recording',
+    description: 'Captions, audio cleanup, and the on-device transcription model.',
     maxWidth: 720,
   },
   {
     value: 'api',
-    label: 'API configuration',
-    description: 'Transcription and note-generation providers, models, and keys.',
+    label: 'AI & privacy',
+    description: 'Who writes your notes, API keys, and what leaves this device.',
+    maxWidth: 720,
+  },
+  {
+    value: 'security',
+    label: 'Security',
+    description: 'Sign-in, encryption passphrase, recovery code, and audit log.',
+    maxWidth: 720,
+  },
+  {
+    value: 'data',
+    label: 'Data',
+    description: 'Audio retention, backups, usage, troubleshooting, and erase.',
     maxWidth: 720,
   },
   {
@@ -57,138 +74,25 @@ const TABS = [
 
 type TabValue = (typeof TABS)[number]['value'];
 
-interface SettingsGroupProps {
-  title: string;
-  description: string;
-  children: ReactNode;
-}
-
-function SettingsGroup({ title, description, children }: SettingsGroupProps) {
-  return (
-    <details
-      open
-      className="settings-group"
-      style={{
-        borderRadius: 14,
-        background: 'var(--color-pt-surface-alt)',
-        overflow: 'hidden',
-      }}
-    >
-      <summary
-        style={{
-          listStyle: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          padding: '12px 4px',
-          cursor: 'pointer',
-        }}
-      >
-        <div style={{ display: 'grid', gap: 2 }}>
-          <span
-            style={{
-              fontSize: 'var(--text-sm)',
-              fontWeight: 600,
-              color: 'var(--color-pt-text)',
-            }}
-          >
-            {title}
-          </span>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-pt-text-3)' }}>
-            {description}
-          </span>
-        </div>
-        <svg
-          className="settings-group-chevron"
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          fill="none"
-          style={{
-            flexShrink: 0,
-            color: 'var(--color-pt-text-3)',
-            transition: 'transform 120ms ease-out',
-          }}
-        >
-          <path
-            d="M4 6l4 4 4-4"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </summary>
-
-      <div className="settings-group-body" style={{ paddingBottom: 4 }}>
-        {children}
-      </div>
-    </details>
-  );
-}
-
-function AppSettingsTab() {
-  return (
-    <div style={{ display: 'grid', gap: 20 }}>
-      <IOSInstallBanner />
-
-      <SettingsGroup
-        title="Account & security"
-        description="Plan, passkeys, vault, audit log, and recovery"
-      >
-        <AccountPlanCard />
-        {/* Passkeys are meaningless in demo mode — the vault auto-unlocks. */}
-        {!isDemoMode() && <PasskeySecurityPanel />}
-        <VaultSecurityCard />
-        <SecurityComplianceCard />
-        <AuditLogCard />
-        <RecoveryCodeCard />
-      </SettingsGroup>
-
-      <SettingsGroup title="Clinician & capture" description="Profile, appearance, recording">
-        <ClinicianProfileCard />
-        <AppearanceCard />
-        <RecordingWorkflowCard />
-        <AudioProcessingCard />
-      </SettingsGroup>
-
-      <SettingsGroup title="Data & backup" description="Retention, usage, backups, on-device model">
-        <DataRetentionCard />
-        <LocalUsageCard />
-        <BackupRestoreCard />
-        <OnDeviceModelCard />
-      </SettingsGroup>
-
-      <SettingsGroup title="Advanced" description="Diagnostics and reset">
-        <DiagnosticsCard />
-        <ResetCard />
-      </SettingsGroup>
-    </div>
-  );
-}
-
 export function Settings() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
 
-  const active = (TABS.find((t) => t.value === tab)?.value ?? 'app') as TabValue;
+  const active = (TABS.find((t) => t.value === tab)?.value ?? 'profile') as TabValue;
   const activeTab = TABS.find((t) => t.value === active)!;
 
   return (
     <div style={{ padding: 22, width: '100%' }}>
       <style>{`
-        .settings-group > summary::-webkit-details-marker { display: none; }
-        .settings-group[open] > summary .settings-group-chevron { transform: rotate(180deg); }
         /* Flatten nested SurfaceCard chrome into a divided list — no boxes, no shadows. */
-        .settings-group-body > * {
+        .settings-flat > * {
           background: transparent !important;
           border: none !important;
           border-radius: 0 !important;
           box-shadow: none !important;
-          padding: 14px 4px !important;
+          padding: 18px 4px !important;
         }
-        .settings-group-body > *:not(:last-child) {
+        .settings-flat > *:not(:last-child) {
           border-bottom: 1px solid var(--color-pt-border) !important;
         }
       `}</style>
@@ -211,17 +115,50 @@ export function Settings() {
           </div>
           <SegmentedControl
             value={active}
-            onChange={(v) => navigate(v === 'app' ? '/settings' : `/settings/${v}`)}
+            onChange={(v) => navigate(v === 'profile' ? '/settings' : `/settings/${v}`)}
             items={TABS.map((t) => ({ value: t.value, label: t.label }))}
           />
         </div>
 
         <div role="tabpanel" aria-label={activeTab.label}>
-          {active === 'app' && <AppSettingsTab />}
+          {active === 'profile' && (
+            <div className="settings-flat">
+              <IOSInstallBanner />
+              <ClinicianProfileCard />
+              <AppearanceCard />
+              <AccountPlanCard />
+            </div>
+          )}
+          {active === 'recording' && (
+            <div className="settings-flat">
+              <RecordingWorkflowCard />
+              <AudioProcessingCard />
+              <OnDeviceModelCard />
+            </div>
+          )}
           {active === 'api' && (
-            <div style={{ display: 'grid', gap: 14 }}>
+            <div className="settings-flat">
               <AiProvidersCard />
               <PhiPrivacyCard />
+            </div>
+          )}
+          {active === 'security' && (
+            <div className="settings-flat">
+              {/* Passkeys are meaningless in demo mode — the vault auto-unlocks. */}
+              {!isDemoMode() && <PasskeySecurityPanel />}
+              <VaultSecurityCard />
+              <RecoveryCodeCard />
+              <AuditLogCard />
+              <SecurityComplianceCard />
+            </div>
+          )}
+          {active === 'data' && (
+            <div className="settings-flat">
+              <DataRetentionCard />
+              <BackupRestoreCard />
+              <LocalUsageCard />
+              <DiagnosticsCard />
+              <ResetCard />
             </div>
           )}
           {active === 'templates' && <Templates embedded />}

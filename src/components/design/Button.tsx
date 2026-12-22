@@ -62,7 +62,7 @@ export function PtButton({
   return (
     <button
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 transition-colors ${className ?? ''}`}
+      className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 transition-colors ${className ?? ''}`}
       style={{
         ...v,
         ...(disabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),

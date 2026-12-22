@@ -7,7 +7,7 @@ groupfinanceapp.xlsx
 .superpowers/
 
 
-# Local-markdown issue tracker (see docs/agents/issue-tracker.md) — kept local-only
+# Local-markdown issue tracker — kept local-only
 .scratch/
 
 # Internal planning / analysis docs (not for public repo)

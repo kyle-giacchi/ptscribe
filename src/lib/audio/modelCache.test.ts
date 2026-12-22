@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CACHE_VERSION,
   MODEL_CACHE_DB,
   cacheGet,
   cachePut,
   clearModelCache,
+  createModelFetch,
   ensureCacheVersion,
 } from './modelCache';
 import { audioRepository } from '@/services/AudioRepository';
@@ -88,5 +89,49 @@ describe('model cache survives reset paths (ADR-0002)', () => {
     const got = await cacheGet('https://host/weights.onnx');
     expect(got).not.toBeNull();
     expect(new Uint8Array(got!.buffer)).toEqual(new Uint8Array([9, 9, 9]));
+  });
+});
+
+describe('createModelFetch', () => {
+  const HOST = 'https://app/api/model';
+  const URL_ = `${HOST}/org/m/resolve/main/model.onnx`;
+  const file = () =>
+    new Response(new Uint8Array([1, 2, 3]), {
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
+
+  beforeEach(async () => {
+    await clearModelCache();
+  });
+
+  it('serves the second request from IndexedDB', async () => {
+    const net = vi.fn(async () => file());
+    const get = createModelFetch(HOST, net);
+    await (await get(URL_)).arrayBuffer();
+    await vi.waitFor(async () => expect(await cacheGet(URL_)).not.toBeNull());
+
+    const again = await get(URL_);
+    expect(new Uint8Array(await again.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect(again.headers.get('Content-Length')).toBe('3');
+    expect(net).toHaveBeenCalledTimes(1);
+  });
+
+  it('never caches a range probe', async () => {
+    const get = createModelFetch(HOST, async () => file());
+    await (await get(URL_, { headers: { Range: 'bytes=0-0' } })).arrayBuffer();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await cacheGet(URL_)).toBeNull();
+  });
+
+  it.each([
+    ['an error', () => new Response('', { status: 502 })],
+    ['the SPA page', () => new Response('<html>', { headers: { 'Content-Type': 'text/html' } })],
+  ])('falls back to HuggingFace when the Worker returns %s', async (_name, bad) => {
+    const net = vi.fn(async (u: RequestInfo | URL) =>
+      String(u).startsWith(HOST) ? bad() : file(),
+    );
+    const res = await createModelFetch(HOST, net)(URL_);
+    expect((await res.arrayBuffer()).byteLength).toBe(3);
+    expect(net.mock.calls[1][0]).toBe('https://huggingface.co/org/m/resolve/main/model.onnx');
   });
 });

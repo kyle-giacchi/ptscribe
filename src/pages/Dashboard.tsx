@@ -6,6 +6,7 @@ import { useSessions } from '@/contexts/SessionsProvider';
 import { useNotes } from '@/contexts/NotesProvider';
 import { useClinician } from '@/contexts/ClinicianProvider';
 import { useSettings } from '@/contexts/SettingsProvider';
+import { currentModelId } from '@/services/ai/providerCatalog';
 import { AudioCheck } from '@/components/audio/AudioCheck';
 import { Eyebrow, PtButton, StatCard, SurfaceCard } from '@/components/design';
 import { shortLabelForType } from '@/utils/labels';
@@ -413,15 +414,15 @@ function AudioCheckRail() {
     { label: 'Microphone', detail: micDetail, ok: true },
     {
       label: 'Transcription Service',
-      detail: settings.ai.transcription.model || 'Not configured',
-      ok: Boolean(settings.ai.transcription.model),
+      detail: 'On-device Whisper',
+      ok: true,
     },
     // Local-only is the intended posture, but it's a caveat rather than a green
     // light — clinicians should know nothing is syncing off-device.
     { label: 'Cloud sync', detail: 'Local-only — disabled', ok: false },
     {
       label: 'AI Note Generation',
-      detail: settings.ai.generation.model || 'Not configured',
+      detail: currentModelId(settings.ai.generation.model) || 'Not configured',
       ok: Boolean(settings.ai.generation.model),
     },
   ];

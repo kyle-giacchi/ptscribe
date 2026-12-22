@@ -10,10 +10,11 @@ import { defaultAppData } from '@/schemas';
 import { dataRepository } from '@/services/DataRepository';
 import { audioRepository } from '@/services/AudioRepository';
 import { vault } from '@/lib/vault/vault';
+import { STORAGE_KEYS } from '@/lib/storageKeys';
 import { toast } from 'sonner';
 import type { AppData } from '@/types';
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -161,6 +162,42 @@ describe('AppDataProvider', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('alert')).toHaveLength(2);
     });
+  });
+
+  it('blocked save: banner offers a download, then Start fresh lifts the block', async () => {
+    localStorage.setItem(STORAGE_KEYS.appData, '{ "garbage": true }');
+    const realSetItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+      if (k === STORAGE_KEYS.appDataCorrupt) throw new DOMException('full', 'QuotaExceededError');
+      realSetItem.call(this, k, v);
+    });
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const clearChunks = vi.spyOn(audioRepository, 'clearChunks');
+    vi.mocked(audioRepository.listChunkSessionIds).mockResolvedValue(['wal']);
+
+    const api = await renderProviderAndAwait();
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing you do now is being saved');
+    const startFresh = screen.getByRole('button', { name: 'Start fresh' });
+    expect(startFresh).toBeDisabled();
+    expect(clearChunks).not.toHaveBeenCalled();
+
+    act(() => api.updateClinicianSlice({ ...api.appData.clinician, name: 'typed' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Not saved'), {
+        id: 'save-blocked',
+      }),
+    );
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toBe('{ "garbage": true }');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(click).toHaveBeenCalled();
+    fireEvent.click(startFresh);
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toBe('{ "garbage": true }');
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, start fresh' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEYS.appData)).toContain('typed'));
   });
 
   // ── slice mutations ───────────────────────────────────────────────────────────
@@ -320,6 +357,129 @@ describe('AppDataProvider', () => {
     );
   });
 
+  // ── writes from another tab ──────────────────────────────────────────────────
+
+  const patient = (id: string) => ({
+    id,
+    firstName: id,
+    lastName: '',
+    status: 'active' as const,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  /** Another tab saves `data` and this tab gets the storage event. */
+  function otherTabWrites(data: AppData) {
+    const raw = JSON.stringify(data);
+    localStorage.setItem(STORAGE_KEYS.appData, raw);
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.appData, newValue: raw }));
+  }
+
+  async function renderLive() {
+    let api!: ReturnType<typeof useAppData>;
+    render(
+      <AppDataProvider>
+        <Probe onReady={(a) => (api = a)} />
+      </AppDataProvider>,
+    );
+    await waitFor(() => expect(api).toBeDefined());
+    return () => api;
+  }
+
+  const patientIds = (data: AppData | null) => data?.patients.map((p) => p.id) ?? [];
+
+  it('a tab with unsaved changes ends up with both sets of changes, in state and storage', async () => {
+    const api = await renderLive();
+    const theirs = structuredClone(api().appData);
+    theirs.patients.push(patient('theirs'));
+
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    await act(async () => otherTabWrites(theirs));
+
+    expect(patientIds(api().appData)).toEqual(expect.arrayContaining(['mine', 'theirs']));
+    await waitFor(async () =>
+      expect(patientIds(await dataRepository.load())).toEqual(
+        expect.arrayContaining(['mine', 'theirs']),
+      ),
+    );
+  });
+
+  it('keeps local changes when their save finishes while the other tab is being read', async () => {
+    const api = await renderLive();
+    const theirs = structuredClone(api().appData);
+    theirs.patients.push(patient('theirs'));
+    const save = vi.spyOn(dataRepository, 'save');
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(dataRepository, 'load').mockImplementationOnce(async () => {
+      await gate;
+      return theirs;
+    });
+    act(() => otherTabWrites(theirs));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await act(async () => release());
+
+    expect(patientIds(api().appData)).toEqual(expect.arrayContaining(['mine', 'theirs']));
+  });
+
+  it('a tab with no unsaved changes takes the other tab’s data and does not write back', async () => {
+    const api = await renderLive();
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    await waitFor(async () => expect(patientIds(await dataRepository.load())).toContain('mine'));
+    const theirs = structuredClone(api().appData);
+    theirs.patients = [patient('theirs')];
+    const save = vi.spyOn(dataRepository, 'save');
+
+    await act(async () => otherTabWrites(theirs));
+    await act(() => new Promise((r) => setTimeout(r, 350)));
+
+    expect(patientIds(api().appData)).toEqual(['theirs']);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('does not treat the interrupted-session reset as a change to merge over a recording tab', async () => {
+    const recording = defaultAppData();
+    recording.sessions = [
+      {
+        id: 's1',
+        patientId: recording.patients[0].id,
+        type: 'follow_up',
+        date: 1,
+        status: 'recording',
+        transcript: '',
+        clips: [],
+        createdAt: 1,
+        updatedAt: 1,
+      } as unknown as AppData['sessions'][number],
+    ];
+    vi.spyOn(dataRepository, 'load').mockImplementation(async () => structuredClone(recording));
+    const api = await renderLive();
+    expect(api().appData.sessions[0].status).toBe('draft');
+
+    await act(async () => otherTabWrites(recording));
+
+    expect(api().appData.sessions[0].status).toBe('recording');
+  });
+
+  it('never writes while an initialized vault is locked', async () => {
+    const api = await renderLive();
+    vi.spyOn(vault, 'isInitialized').mockReturnValue(true);
+    vi.spyOn(vault, 'isUnlocked').mockReturnValue(false);
+    const save = vi.spyOn(dataRepository, 'save');
+
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+
+    expect(save).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('vault is locked'), {
+      id: 'vault-locked',
+    });
+  });
+
   // ── hook guard ───────────────────────────────────────────────────────────────
 
   it('useAppData throws when used outside AppDataProvider', () => {
@@ -342,7 +502,7 @@ describe('purgeFinalizedAudio', () => {
       { status: 'recording', clips: [{ id: 'rec-clip', createdAt: 1 }] },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).not.toHaveBeenCalled();
   });
@@ -360,34 +520,61 @@ describe('purgeFinalizedAudio', () => {
       },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).toHaveBeenCalledWith('a');
     expect(remove).toHaveBeenCalledWith('b');
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
-  it('purges a finalized session even when finalizedAt is absent (status is the gate)', () => {
-    const remove = vi.fn().mockResolvedValue(undefined);
-    const sessions = [
-      { status: 'finalized', clips: [{ id: 'legacy', createdAt: 1 }] },
+  const DAY = 24 * 60 * 60 * 1000;
+  const anchored = (fields: object) =>
+    [
+      { status: 'finalized', clips: [{ id: 'c', createdAt: 1 }], ...fields },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
-
-    expect(remove).toHaveBeenCalledWith('legacy');
-    expect(remove).toHaveBeenCalledTimes(1);
+  it.each([
+    ['one ms before the period ends', 7 * DAY - 1, 0],
+    ['exactly at the end of the period', 7 * DAY, 1],
+    ['after the period', 8 * DAY, 1],
+  ])('honours the day count: %s', (_label, elapsed, calls) => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    purgeFinalizedAudio(
+      anchored({ finalizedAt: 1000, updatedAt: 1 }),
+      { remove },
+      7,
+      1000 + elapsed,
+    );
+    expect(remove).toHaveBeenCalledTimes(calls);
   });
+
+  it('falls back to updatedAt when finalizedAt is absent', () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const sessions = anchored({ updatedAt: 1000 });
+    purgeFinalizedAudio(sessions, { remove }, 7, 1000 + 7 * DAY - 1);
+    expect(remove).not.toHaveBeenCalled();
+    purgeFinalizedAudio(sessions, { remove }, 7, 1000 + 7 * DAY);
+    expect(remove).toHaveBeenCalledWith('c');
+  });
+
+  it.each([{}, { finalizedAt: NaN, updatedAt: 1 }, { updatedAt: 0 }])(
+    'never deletes without a valid anchor: %o',
+    (fields) => {
+      const remove = vi.fn();
+      purgeFinalizedAudio(anchored(fields), { remove }, 7, 100 * DAY);
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
 
   it('purges only the finalized sessions in a mixed set', () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const sessions = [
-      { status: 'finalized', clips: [{ id: 'fin-a', createdAt: 1 }] },
+      { status: 'finalized', updatedAt: 1, clips: [{ id: 'fin-a', createdAt: 1 }] },
       { status: 'draft', clips: [{ id: 'draft-b', createdAt: 1 }] },
-      { status: 'finalized', clips: [{ id: 'fin-c', createdAt: 1 }] },
+      { status: 'finalized', updatedAt: 1, clips: [{ id: 'fin-c', createdAt: 1 }] },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).toHaveBeenCalledWith('fin-a');
     expect(remove).toHaveBeenCalledWith('fin-c');
@@ -397,7 +584,7 @@ describe('purgeFinalizedAudio', () => {
 
   it('handles an empty sessions array without error', () => {
     const remove = vi.fn();
-    purgeFinalizedAudio([], { remove });
+    purgeFinalizedAudio([], { remove }, 7);
     expect(remove).not.toHaveBeenCalled();
   });
 });

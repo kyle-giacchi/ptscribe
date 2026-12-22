@@ -891,6 +891,66 @@ describe('handleCreateOrg', () => {
     // Rollback: org row must have been deleted
     const orgs = await dbB.selectFrom('organization').select(['id']).execute();
     expect(orgs).toHaveLength(0);
+
+    // Rollback: token must be released
+    const tok = await dbB.selectFrom('org_invite_token').select(['consumedAt']).executeTakeFirst();
+    expect(tok?.consumedAt).toBeNull();
+  });
+
+  it('concurrent submissions of one token → one org, the other TOKEN_CONSUMED', async () => {
+    await seedUser(db, { id: 'u2', email: 'second@test.com', tenantId: null });
+    mockGetSession
+      .mockResolvedValueOnce({ user: { id: 'u1' } })
+      .mockResolvedValueOnce({ user: { id: 'u2' } });
+    const submit = () =>
+      handleOrgRoute(makeReq('/api/org/create', validBody), env, ctx, '/api/org/create');
+
+    const results = await Promise.all([submit(), submit()]);
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const loser = results.find((r) => r.status === 400)!;
+    expect((await json(loser)).code).toBe('TOKEN_CONSUMED');
+    expect(await db.selectFrom('organization').select(['id']).execute()).toHaveLength(1);
+  });
+
+  // Makes the first statement starting with `prefix` throw, optionally after applying it.
+  function failOnce(prefix: string, { applyFirst = false } = {}) {
+    const fake = d1 as unknown as { prepare: (sql: string) => D1Statement };
+    const prepare = fake.prepare.bind(d1);
+    let used = false;
+    fake.prepare = (sql) => {
+      const stmt = prepare(sql);
+      if (used || !sql.startsWith(prefix)) return stmt;
+      used = true;
+      return {
+        ...stmt,
+        bind: (...args: unknown[]) => {
+          const bound = stmt.bind(...args);
+          const fail = async (): Promise<never> => {
+            if (applyFirst) await bound.run();
+            throw new Error('d1 down');
+          };
+          return { ...bound, all: fail, run: fail };
+        },
+      };
+    };
+  }
+
+  it.each([
+    ['org insert throws', 'insert into "organization"', false],
+    ['user update throws after being applied', 'update "user"', true],
+  ])('%s → token released, no org, user unassigned', async (_name, prefix, applyFirst) => {
+    failOnce(prefix, { applyFirst });
+
+    await expect(
+      handleOrgRoute(makeReq('/api/org/create', validBody), env, ctx, '/api/org/create'),
+    ).rejects.toThrow('d1 down');
+
+    const tok = await db.selectFrom('org_invite_token').select(['consumedAt']).executeTakeFirst();
+    expect(tok?.consumedAt).toBeNull();
+    expect(await db.selectFrom('organization').select(['id']).execute()).toHaveLength(0);
+    const user = await db.selectFrom('user').select(['tenantId']).executeTakeFirst();
+    expect(user?.tenantId).toBeNull();
   });
 });
 

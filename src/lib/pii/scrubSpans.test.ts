@@ -34,10 +34,10 @@ describe('applySpans', () => {
     expect(result.scrubbed).toBe('email: [EMAIL]');
   });
 
-  it('drops an overlapping span that starts inside an earlier span', () => {
-    // span A: 0-10, span B: 5-15 — B overlaps A, B should be dropped
+  it('merges an overlapping span so its tail is not left exposed', () => {
+    // span A: 0-10, span B: 5-15 — B overlaps A, so A grows to cover it
     const result = applySpans('0123456789abcdef', [span('A', 0, 10), span('B', 5, 15)]);
-    expect(result.scrubbed).toBe('[A]abcdef');
+    expect(result.scrubbed).toBe('[A]f');
     expect(result.entityCount).toBe(1);
   });
 

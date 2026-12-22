@@ -1,105 +1,5 @@
-import { pipeline, env } from '@huggingface/transformers';
-import { cacheGet, cachePut, ensureCacheVersion } from './modelCache';
-
-// ── Model source routing ─────────────────────────────────────────────────────
-// In both dev (wrangler dev proxies R2 at /api/model/*) and production the
-// Worker serves model files at /api/model/*. The IDB fetch interceptor below
-// caches files after first download so the model survives browser-cache evictions
-// and never needs a re-download across sessions. If R2 is unseeded (local dev
-// without seed-r2-models), the interceptor falls back to HuggingFace directly.
-
-const HF_HOST = 'https://huggingface.co';
-const MODEL_HOST = `${self.location.origin}/api/model`;
-
-env.remoteHost = MODEL_HOST;
-// IDB interceptor is the sole cache layer in both dev and production.
-env.useBrowserCache = false;
-env.allowLocalModels = false;
-
-// Pin onnxruntime's WASM artifacts to our own origin. transformers.js otherwise
-// defaults `wasmPaths` to https://cdn.jsdelivr.net/... (see its backends/onnx.js),
-// which the Worker's CSP `connect-src 'self' https://huggingface.co` blocks in
-// production — and which would be an extra cross-origin surface under COEP. The
-// asyncify artifact pair is copied into the build by vite.config.ts from
-// transformers' own nested onnxruntime-web, so the glue .mjs and the .wasm match
-// the version transformers was built against.
-env.backends.onnx.wasm!.wasmPaths = '/';
-
-// ── IDB model cache ──────────────────────────────────────────────────────────
-// The shared cache module (./modelCache) is the sole layer for model weights,
-// used by both this worker and the main thread. Errors are always swallowed —
-// a cache failure must never block model loading. See ADR-0002.
-
-// Evict-on-version-mismatch must complete before we serve anything cached, or a
-// stale weight from an old CACHE_VERSION could be returned. Run it once at module
-// load and gate every cache read on it.
-const _cacheReady = ensureCacheVersion();
-
-// ── Fetch interceptor (dev + production) ────────────────────────────────────
-// Sits in front of all fetches made by transformers.js inside this worker.
-// Requests to MODEL_HOST are served from IDB when available; on a miss the
-// response is fetched from R2 (or HuggingFace fallback) and written to IDB.
-
-{
-  const _originalFetch = globalThis.fetch.bind(globalThis);
-
-  (globalThis as typeof globalThis).fetch = async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ): Promise<Response> => {
-    const url =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.href
-          : (input as Request).url;
-
-    if (!url.startsWith(MODEL_HOST)) {
-      return _originalFetch(input, init);
-    }
-
-    await _cacheReady;
-    const cached = await cacheGet(url);
-    if (cached) {
-      return new Response(cached.buffer, {
-        status: 200,
-        headers: { 'Content-Type': cached.contentType },
-      });
-    }
-
-    let response = await _originalFetch(input, init);
-
-    // If the R2 route fails (bucket unseeded), fall back to HuggingFace directly.
-    if (!response.ok) {
-      const hfPath = url.slice(MODEL_HOST.length + 1);
-      response = await _originalFetch(`${HF_HOST}/${hfPath}`, init);
-    }
-
-    // Split the body so transformers.js can stream the real network download
-    // (driving its progress_callback) while a second branch fills the IDB cache
-    // in the background. Buffering up front instead would hide all download
-    // progress — the bytes would already be in memory before transformers reads.
-    if (response.ok && response.body) {
-      const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
-      const [forModel, forCache] = response.body.tee();
-
-      // Best-effort cache write; never blocks or fails the model load.
-      void new Response(forCache)
-        .arrayBuffer()
-        .then((buffer) => cachePut(url, { buffer, contentType }))
-        .catch(() => {});
-
-      // Preserve the original headers (notably Content-Length) so transformers
-      // knows the total size and can compute a real percentage as bytes arrive.
-      return new Response(forModel, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
-    }
-    return response;
-  };
-}
+import { pipeline } from '@huggingface/transformers';
+import { loadOrtRuntime } from './transformersEnv';
 
 // ── Worker message types ─────────────────────────────────────────────────────
 
@@ -122,6 +22,16 @@ let currentModel = '';
 // download the model twice. All callers await this promise before proceeding.
 let pipelineLoadPromise: Promise<Awaited<ReturnType<typeof pipeline>>> | null = null;
 
+/** Browsers can expose `navigator.gpu` with no usable GPU; only an adapter proves one. */
+async function hasGpuAdapter(): Promise<boolean> {
+  const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  try {
+    return Boolean(await gpu?.requestAdapter());
+  } catch {
+    return false;
+  }
+}
+
 async function getPipeline(
   model: string,
   progressId: number,
@@ -142,15 +52,15 @@ async function getPipeline(
   const session_options = { graphOptimizationLevel: 'basic' as const };
 
   pipelineLoadPromise = (async () => {
-    // WebGPU-capable devices get a WebGPU attempt first. The JSEP artifact is now
-    // served (see vite.config.ts), so this no longer trips the Workbox crash that
-    // used to force WASM everywhere. Left unset, dtype defaults to fp32 on webgpu
+    await loadOrtRuntime();
+    // WebGPU-capable devices get a WebGPU attempt first. Left unset, dtype defaults to fp32 on webgpu
     // vs. q8 (quantized) on wasm — transformers.js only has a wasm entry in its
     // device→dtype default map — which conveniently sidesteps the quantized-op
     // immaturity some WebGPU execution providers have; see plan README.
     let device: 'webgpu' | 'wasm' = 'wasm';
     let pipe: Awaited<ReturnType<typeof pipeline>> | null = null;
-    if ('gpu' in navigator) {
+    // Checked first because a failed WebGPU attempt can break the WASM fallback too.
+    if (await hasGpuAdapter()) {
       try {
         pipe = await pipeline('automatic-speech-recognition', model, {
           device: 'webgpu',

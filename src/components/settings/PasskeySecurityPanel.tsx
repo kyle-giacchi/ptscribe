@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Eyebrow } from '@/components/design';
 import { authClient } from '@/lib/auth/client';
 import {
   deriveDeviceName,
@@ -102,6 +103,7 @@ export function PasskeySecurityPanel() {
 
   return (
     <div style={{ ...CARD_STYLE, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <Eyebrow>Passkeys</Eyebrow>
       <p style={DESC_STYLE}>
         Passkeys let you sign in with your device&apos;s fingerprint, face, or PIN — no email link
         needed. They&apos;re tied to this device unless your platform syncs them (e.g. iCloud

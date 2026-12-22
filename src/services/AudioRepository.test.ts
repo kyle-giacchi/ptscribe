@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { audioRepository } from './AudioRepository';
+import { abortNextPutAfterSuccess } from '@/test/abortNextPut';
 import { vault } from '@/lib/vault/vault';
 import { PASSPHRASE_MIN_CHARS } from '@/lib/vault/crypto';
 import { isPtscEncrypted, PTSC_MAGIC } from '@/lib/audio/sniff';
@@ -258,5 +259,16 @@ describe('AudioRepository (vault-aware)', () => {
     expect(await audioRepository.listChunkSessionIds()).toHaveLength(0);
     expect(await audioRepository.load('clip-x')).toBeNull();
     expect(await audioRepository.hasChunks('clip-x')).toBe(false);
+  });
+});
+
+describe('AudioRepository write durability', () => {
+  it('rejects a write whose transaction aborts after the request succeeded', async () => {
+    const restore = abortNextPutAfterSuccess();
+
+    await expect(audioRepository.save('s-abort', makeBlob([1, 2, 3]))).rejects.toThrow();
+
+    restore();
+    expect(await audioRepository.load('s-abort')).toBeNull();
   });
 });

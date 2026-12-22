@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Field, TextInput, Select } from '@/components/ui/Field';
+import { Field, Select } from '@/components/ui/Field';
 import { Eyebrow, SurfaceCard, SegmentedControl } from '@/components/design';
 import { HipaaDisclosure } from '@/components/disclosures/HipaaDisclosure';
 import { useSettings } from '@/contexts/SettingsProvider';
-import { useProviderCatalog, defaultModelFor } from '@/services/ai/providerCatalog';
+import { useProviderCatalog, currentModelId, defaultModelFor } from '@/services/ai/providerCatalog';
 import { getUserKeys, type KeyProvider, type KeyStatus } from '@/services/ai/keysClient';
 import { useUsableKey } from '@/hooks/useUsableKey';
 import { ProviderKeyCard } from './ProviderKeyCard';
@@ -98,70 +98,15 @@ export function AiProvidersCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 12 }}>
-        <Eyebrow>AI providers</Eyebrow>
+        <Eyebrow>Note generation</Eyebrow>
         <HipaaDisclosure variant="compact" />
-
-        <div
-          style={{
-            display: 'grid',
-            gap: 10,
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          }}
-        >
-          <Field label="Transcription provider">
-            <Select
-              value={settings.ai.transcription.provider}
-              onChange={(e) =>
-                updateAi({
-                  transcription: {
-                    ...settings.ai.transcription,
-                    provider: e.target.value as typeof settings.ai.transcription.provider,
-                  },
-                })
-              }
-            >
-              <option value="cloudflare">Cloudflare Workers AI (Nova-3 with diarization)</option>
-              <option value="local">
-                Local Whisper (no API credits, first use downloads ~150 MB)
-              </option>
-              <option value="webspeech">Browser live (Web Speech, no speaker labels)</option>
-              <option value="none">Off</option>
-            </Select>
-          </Field>
-          {settings.ai.transcription.provider === 'cloudflare' && (
-            <Field label="Transcription model" hint="Cloudflare model ID">
-              <TextInput
-                placeholder="@cf/deepgram/nova-3"
-                value={settings.ai.transcription.model}
-                onChange={(e) =>
-                  updateAi({
-                    transcription: { ...settings.ai.transcription, model: e.target.value },
-                  })
-                }
-              />
-            </Field>
-          )}
-          {settings.ai.transcription.provider === 'local' && (
-            <Field
-              label="Local model"
-              hint="HuggingFace model ID — tiny.en is fastest, base.en is more accurate"
-            >
-              <TextInput
-                placeholder="onnx-community/whisper-tiny.en"
-                value={settings.ai.transcription.model}
-                onChange={(e) =>
-                  updateAi({
-                    transcription: { ...settings.ai.transcription, model: e.target.value },
-                  })
-                }
-              />
-            </Field>
-          )}
-        </div>
 
         {/* ── Note generation (BYOK) ─────────────────────────────────────── */}
         <div style={{ display: 'grid', gap: 10 }}>
-          <Field label="Generation provider">
+          <Field
+            label="Who writes your notes"
+            hint="The transcript is sent to this provider when you generate a note."
+          >
             <div>
               <SegmentedControl<GenerationProvider>
                 value={genProvider}
@@ -205,10 +150,10 @@ export function AiProvidersCard() {
                 Transcripts go straight from this browser to the server below — they never reach
                 PTScribe&apos;s servers.
               </div>
-              <SelfHostedEndpointCard provider={genProvider} />
+              <SelfHostedEndpointCard key={genProvider} provider={genProvider} />
               <Field
-                label="Fallback if it fails"
-                hint="Offered in a dialog when the self-hosted call fails. Never used automatically — choosing it sends the transcript to the cloud."
+                label="Cloud backup if your server fails"
+                hint="We ask before using it. Using it sends the transcript to that cloud provider."
                 className="max-w-sm"
               >
                 <Select
@@ -235,9 +180,13 @@ export function AiProvidersCard() {
             </>
           ) : (
             <>
-              <Field label="Model" className="max-w-sm">
+              <Field
+                label="Model"
+                hint="The AI model that drafts the note. Cost and speed vary by model."
+                className="max-w-sm"
+              >
                 <Select
-                  value={settings.ai.generation.model}
+                  value={currentModelId(settings.ai.generation.model)}
                   onChange={(e) =>
                     updateAi({
                       generation: { ...settings.ai.generation, model: e.target.value },

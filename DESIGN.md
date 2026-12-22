@@ -6,6 +6,8 @@ colors:
   clinical-teal-soft: '#e6f7f6'
   clinical-teal-border: '#9fdcdc'
   clinical-teal-fg: '#0a6d70'
+  clinical-teal-deep: '#0a6d70'
+  clinical-teal-deep-hover: '#08585b'
   outer-backdrop: '#1a2030'
   surface: '#ffffff'
   surface-alt: '#f4f6f9'
@@ -14,7 +16,7 @@ colors:
   border-strong: '#d6dce5'
   text: '#1a2030'
   text-2: '#5a6577'
-  text-3: '#8893a5'
+  text-3: '#647084'
   alert-red: '#dc2942'
   alert-red-soft: '#fdecee'
   alert-red-border: '#f5b8bf'
@@ -42,7 +44,7 @@ typography:
     fontWeight: 400
   label:
     fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif'
-    fontSize: '10.5px'
+    fontSize: '11px'
     fontWeight: 600
     letterSpacing: '1.2px'
   mono:
@@ -55,20 +57,23 @@ rounded:
   xl: '8px'
   2xl: '10px'
   card: '14px'
+  entry-card: '20px'
 spacing:
+  2xs: '4px'
   xs: '6px'
   sm: '8px'
   md: '12px'
   lg: '16px'
   xl: '24px'
+  2xl: '32px'
 components:
   button-primary:
-    backgroundColor: '{colors.clinical-teal}'
+    backgroundColor: '{colors.clinical-teal-deep}'
     textColor: '#ffffff'
     rounded: '{rounded.xl}'
     padding: '9px 14px'
   button-primary-hover:
-    backgroundColor: '{colors.clinical-teal-fg}'
+    backgroundColor: '{colors.clinical-teal-deep-hover}'
   button-ghost:
     backgroundColor: '{colors.surface}'
     textColor: '{colors.text}'
@@ -90,156 +95,191 @@ components:
   input-field:
     backgroundColor: '{colors.surface}'
     textColor: '{colors.text}'
-    rounded: '{rounded.xl}'
+    rounded: '{rounded.lg}'
     padding: '8px 12px'
 ---
 
 # Design System: PTScribe
 
+The one reference for UI design: visual identity, tokens, layout, components and interaction rules. Purpose, brand and personas are in [PRODUCT.md](PRODUCT.md).
+
+**Token values live in `src/index.css`** (`@theme`, plus the dark overrides). The front matter above mirrors the light values; the text below names tokens and says how to use them. When a value changes, update `index.css` and the front matter.
+
 ## Overview
 
 **Creative North Star: "The Quiet Clinic"**
 
-PTScribe's visual system is a calm, well-run clinic room, not a hospital ward and not a consumer wellness app. Surfaces are white and near-silent; a single clinical teal marks the one thing that matters on a screen — a live recording, a primary action, a confirmed state. Everything else recedes into a tight neutral scale (near-black text, slate-grey secondary text, barely-there borders) so the clinician's eye lands on content, not chrome. Depth is minimal and functional: a hairline border and a whisper of shadow separate a card from the page, never a heavy drop shadow performing importance.
+PTScribe looks like a calm, well-run clinic room: not a hospital ward, not a consumer wellness app. Surfaces are white and near-silent, and a single clinical teal marks the one thing that matters on a screen. Everything else recedes into a tight neutral scale so the clinician's eye lands on content, not chrome.
 
-The system explicitly rejects both directions PRODUCT.md warns against: it is not the dense blue-grey form-grid of a legacy EHR, and it is not the pastel, rounded-bubble softness of a consumer health app. Corners are gently rounded (4–14px) — present enough to feel human, restrained enough to stay clinical. Type is a single family (Inter) carrying the whole hierarchy through weight and size alone, so nothing about the interface asks to be learned.
+It rejects both directions PRODUCT.md warns against: the dense blue-grey form-grid of a legacy EHR, and the pastel, rounded-bubble softness of a consumer health app.
 
-Dark mode is a first-class second state, not an afterthought: the same roles (surface, text, teal accent, semantic reds/ambers/violets) invert into a near-black hierarchy with softened, darker-toned semantic fills — same relationships, same restraint.
-
-**Key Characteristics:**
-
-- One accent color (clinical teal), reserved for primary actions and "live" states
-- Flat-by-default surfaces; shadow only at hairline strength, used structurally not decoratively
-- Single type family (Inter) driving hierarchy via weight/size/letter-spacing, not font-switching
-- Small, consistent radius scale (4–14px) — rounded enough to be warm, never bubbly
-- Semantic color roles (red/amber/violet/slate) always paired with a soft-fill + border + foreground triad, never a bare hue
-- Full parallel dark theme via the same token roles, not an inverted filter
+- **Clinical calm.** No neon, no aggressive reds at rest, no urgency theater. Clinicians use this mid-session; the UI must not add stress.
+- **One action per moment.** Each screen has one primary action. Secondary controls recede.
+- **Dark mode is first-class.** Every design must work in both themes. `SettingsProvider` sets `data-theme="dark"` on `<html>`, and the same token roles take darker values. Use tokens, not literal hex, or the element will not follow the theme.
 
 ## Colors
 
-The palette is a near-monochrome neutral scale with exactly one accent color and four muted semantic colors, each expressed as a soft-fill/border/foreground triad rather than a single saturated hue.
+Tokens are named `--color-pt-*`. The unprefixed `--color-*` names are legacy aliases that will be removed; don't use them in new code.
 
-### Primary
+### Accent
 
-- **Clinical Teal** (`#0ea5a8`): The system's only accent. Used for the primary CTA, active/live states (recording indicator, focus rings), and links. Appears sparingly — most screens show it in exactly one or two places (a primary button, a status dot). Soft fill `#e6f7f6` / border `#9fdcdc` / foreground `#0a6d70` for badges and accent-soft buttons.
+| Token                                  | Use                                                                                            |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `pt-accent`                            | Live and active states, status dots, input focus border. Never behind white text: only 3:1.    |
+| `pt-accent-deep`, `-deep-hover`        | Primary button fill, and any other surface that carries white text. Same value in both themes. |
+| `pt-accent-soft`, `-border`, and `-fg` | The accent triad: badges, soft buttons. `-fg` is also the focus ring.                          |
 
 ### Neutral
 
-- **Outer Backdrop** (`#1a2030`): The dark frame surrounding the app shell on entry pages (Landing, Login, Setup) — the "room" the clinic sits inside.
-- **Surface** (`#ffffff`): Cards, panels, the app header — the primary working surface.
-- **Surface Alt** (`#f4f6f9`): The app canvas behind cards, distinguishing "page" from "card."
-- **Surface Muted** (`#fafbfc`): List rows, integrity strips — a whisper-thin step below Surface.
-- **Border** (`#e4e8ee`) / **Border Strong** (`#d6dce5`): Hairline dividers; Strong reserved for emphasis (focused sections, dividers that need to read at a glance).
-- **Text** (`#1a2030`), **Text 2** (`#5a6577`), **Text 3** (`#8893a5`): Primary / secondary / tertiary text — three steps, no more. Text 3 is for timestamps, placeholder copy, disabled labels.
+| Token                  | Use                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `pt-bg`                | Dark navy backdrop of the full-screen vault and loading screens. Never inside the app shell.              |
+| `pt-landing-bg`        | Light backdrop of the entry pages (Login, Setup, AuthCallback, OrgNew)                                    |
+| `pt-surface`           | Cards, panels, header                                                                                     |
+| `pt-surface-alt`       | App canvas behind cards                                                                                   |
+| `pt-surface-mut`       | List rows, inset content, hover fills                                                                     |
+| `pt-border`, `-strong` | Hairline edges; `-strong` only for dividers that must read at a glance. Don't invent border colors.       |
+| `pt-text`, `pt-text-2` | Primary text; secondary text and labels                                                                   |
+| `pt-text-3`            | Tertiary text: metadata, captions, placeholders, eyebrows. At least 4.5:1 on every surface and soft fill. |
+| `pt-overlay`           | Scrim                                                                                                     |
 
-### Semantic (soft-fill / border / foreground triads)
+### Semantic
 
-- **Alert Red** (`#dc2942`, soft `#fdecee`, border `#f5b8bf`, fg `#9b1d2e`): Errors, destructive actions, pain-related clinical tags.
-- **Caution Amber** (`#c47a09`, soft `#fdf3df`, border `#f0d495`, fg `#7a4c04`): Warnings, staleness indicators, home-exercise-program tags.
-- **Info Violet** (`#6f5acc`, soft `#eeebfa`, border `#cfc6ee`, fg `#4a3aa3`): Informational states, strength-related clinical tags.
-- **Neutral Slate** (`#7c8699`, soft `#f1f3f7`, border `#dde2ea`, fg `#374055`): Inactive/neutral pills, generic notes tags.
+Each hue has a base, `-soft`, `-border` and `-fg` token.
 
-### Named Rules
+| Situation                               | Token       | Example                                  |
+| --------------------------------------- | ----------- | ---------------------------------------- |
+| Success, completed, in-progress notices | `pt-accent` | "Transcription ready"                    |
+| Caution, staleness, non-critical        | `pt-amber`  | "Session was backgrounded — verify time" |
+| Error, failure, destructive action      | `pt-red`    | "Transcription failed"                   |
+| Informational, new                      | `pt-violet` | "New" badge, info toast                  |
+| Neutral, inactive                       | `pt-slate`  | "Draft"                                  |
 
-**The One Accent Rule.** Clinical Teal is the only saturated, high-chroma color used for interactive emphasis. Every other color in the system is either a near-neutral gray or a muted semantic triad. If a screen needs a second "loud" color, it's a sign the hierarchy is unclear, not that the palette needs another accent.
+### Color rules
 
-**The Triad Rule.** A semantic color never appears as a single hue. It's always soft-fill background + matching border + darker foreground text, together — this is what keeps amber/red/violet legible and calm instead of alarming.
+- **The One Accent Rule.** Teal is the only loud color for interactive emphasis, on one primary action or live state per screen. If three things are teal, two are wrong. If a screen seems to need a second accent, its hierarchy is unclear.
+- **The Triad Rule.** Badges, chips and banners use soft fill + matching border + `-fg` text together, never a bare hue. Solid fills are for primary and danger buttons and for status dots.
+- **Red is not a warning.** Cautions are amber.
 
 ## Typography
 
-**Display Font:** Inter (with ui-sans-serif, system-ui fallback)
-**Body Font:** Inter (with -apple-system, "Segoe UI", Roboto fallback)
-**Mono Font:** JetBrains Mono (with ui-monospace, SFMono-Regular, Menlo, Consolas fallback) — timers, IDs, tabular counts
+One family, **Inter**, carries everything; hierarchy comes from weight, size and tracking. **JetBrains Mono** is for timers, IDs and code only, never emphasis. Don't add another family.
 
-**Character:** One family carries everything. Hierarchy comes from weight and negative letter-spacing on display text (600 weight, -0.02em), not from switching typefaces — this is what keeps the interface feeling like one calm voice rather than a magazine layout.
+These eight steps override Tailwind's default `text-*` ramp:
 
-### Hierarchy
+| Class       | Size | Weight | Role                                           |
+| ----------- | ---- | ------ | ---------------------------------------------- |
+| `text-2xl`  | 28px | 600    | Hero numerals, greeting                        |
+| `text-xl`   | 22px | 600    | Page title, with `.font-display`; one per page |
+| `text-lg`   | 18px | 600    | Card or section heading; sentence case         |
+| `text-md`   | 16px | 400    | Emphasized body, note editor, inputs           |
+| `text-base` | 14px | 400    | Default reading size; rows, nav items, buttons |
+| `text-sm`   | 13px | 500    | Labels, captions, compact buttons              |
+| `text-xs`   | 12px | 400    | Dense metadata, timestamps                     |
+| `text-2xs`  | 11px | 600    | Badge counts, uppercase eyebrows               |
 
-- **Display** (600, tight -0.02em tracking): Page titles, hero headings on entry pages. `.font-display` utility.
-- **Title/Section** (600, default tracking): Card headers, section labels.
-- **Body** (400, ~14px, 1.55 line-height): Default UI text, note content, form labels.
-- **Label** (600, 10.5px, 1.2px letter-spacing, uppercase): Eyebrow labels, tag kind labels (e.g. "ROM", "HEP") — always uppercase, always the smallest text in the system.
-- **Mono/Tabular** (`.tnum` / `.font-mono`): Timers, recording duration, numeric IDs — always tabular-nums so digits don't jitter.
-
-### Named Rules
-
-**The Single-Voice Rule.** Never introduce a second font family. If a component needs to feel distinct (a timer, a code-like ID), reach for JetBrains Mono and tabular-nums, not a new display face.
+- **Never go below 11px.** Clinicians read at arm's length, on their feet. If a layout only fits at 10px, the layout is wrong.
+- **Stay on the scale.** In inline styles use `var(--text-*)`; no half-pixel or one-off sizes.
+- **Uppercase tracked text is for eyebrows only** (`Eyebrow`, `text-2xs`). On headings, buttons or body text it reads as institutional.
+- **Tabular numerals (`.tnum`) on every timer and live count**, so digits don't jitter. `.font-mono` includes them.
 
 ## Layout
 
-The app shell is a two-column grid: a fixed ~220px sidebar and a fluid content column on desktop (`≥768px`); the sidebar collapses to a mobile drawer below that breakpoint, with the primary nav and global search hidden below 1024px/768px respectively in favor of the sidebar/drawer pattern. Entry pages (Landing, Login, Setup, AuthCallback) use a distinct framed-card-on-dark-backdrop layout: a light card floats on the dark Outer Backdrop surface, giving those pages a "focused workspace" feel separate from the logged-in app chrome.
+- **App shell:** `GlobalTopNav` (52px) over a single content column. It is the only persistent chrome; there is no sidebar.
+- **Session chrome:** `SessionTopBar` (56px) sits under it on `/sessions/:id` and owns the breadcrumb, Add clip, the audio clips toggle, and Sign & export. Session content has two tabs only: `record` and `review`.
+- **Entry pages** center a framed card on `pt-landing-bg`. Keep that treatment out of the app shell, and the shell's out of entry pages.
+- **Spacing steps:** 4, 6, 8, 12, 16, 24, 32px. Compact controls use the low end. Cards use 24px (`p-6`), hero cards 32px (`p-8`).
+- **Density:** comfortable, not sparse. This is a between-patients tool.
 
-Spacing follows a tight rhythm keyed to small increments (6/8/12/16/24px) rather than a loose 8pt-only grid — compact controls (chips, tags) use 5–10px padding; cards and sections step up to 16–24px. Density stays on the "comfortable, not sparse" side: this is a between-patients tool, not a leisurely reading surface.
+### Responsive defaults
+
+| Breakpoint | Component         | Behavior                                                                           |
+| ---------- | ----------------- | ---------------------------------------------------------------------------------- |
+| `< 1024px` | `GlobalTopNav`    | Links collapse into a hamburger menu                                               |
+| `< 1024px` | `TranscriptPanel` | Starts collapsed on the Review tab; reopens from the `TranscriptCollapsedTab` rail |
+| `< 768px`  | `ClipsDrawer`     | Bottom sheet (80vh, safe-area padding) instead of a 380px right-side drawer        |
 
 ## Elevation & Depth
 
-Flat by default, with hairline shadows used structurally, never decoratively. Cards are distinguished from the page primarily by background-color contrast (Surface vs Surface Alt) and a 1px border; shadow is a secondary, low-intensity cue.
+**Flat by default.** Background contrast and a 1px border separate a card from the page. Shadow tracks real z-order, never importance.
 
-### Shadow Vocabulary
-
-- **sm** (`0 1px 2px rgba(26,32,48,0.06)`): Default card elevation — barely perceptible, just enough to lift a card off the page.
-- **md** (`0 4px 12px -2px rgba(26,32,48,0.08)`): Elevated cards, dropdowns.
-- **lg** (`0 12px 30px rgba(0,0,0,0.18)`): Modals, floating panels.
-- **banner** (`0 18px 50px rgba(26,32,48,0.18), 0 2px 6px rgba(26,32,48,0.06)`): The framed hero card on entry pages — the one place a more theatrical shadow is earned.
-
-### Named Rules
-
-**The Flat-By-Default Rule.** Nothing gets a shadow just to look "important." Shadow strength scales with actual z-order (page → card → dropdown → modal), and the card level stays close to imperceptible.
+| Token             | Use                                    |
+| ----------------- | -------------------------------------- |
+| `--shadow-sm`     | `.card`                                |
+| `--shadow-md`     | `.card-hero` (modals included), toasts |
+| `--shadow-lg`     | Floating panels                        |
+| `--shadow-banner` | The framed card on entry pages only    |
 
 ## Shapes
 
-A small, consistent radius scale (4–14px) rather than sharp corners or fully rounded pill shapes. Buttons and inputs sit at 8px; small chips and tags at 6–9px; section cards at 6–7px; outer dashboard cards and the app's outer frame step up to 8–10px; the largest hero/hint card uses 14px. Borders are hairline (1px) and low-contrast — corners and borders read as structure, not decoration. Status dots (recording indicator, tag-kind markers) are the one fully-circular shape in the system, reserved for "this is live / this is a category."
+- Controls 7–8px; `.card` 8px; `.card-hero` 10px; `SurfaceCard` 14px; the entry-page card 20px.
+- Fully round is for status badges, count pills, avatars and status dots. Buttons and cards are never pills.
+- Tailwind's `rounded-*` classes are overridden: `rounded-lg` is 7px, `rounded-xl` 8px, `rounded-2xl` 10px.
+
+## Motion
+
+Motion gives feedback; it never delays the user. Use [`motion/react`](https://motion.dev/) for enter, exit and layout animation, with the `duration` and `ease` presets in `src/lib/motion.ts`. Use CSS transitions for simple state changes (120ms ease-out for hover and focus).
+
+**Honor `prefers-reduced-motion`.** Two global guards do most of it: `<MotionConfig reducedMotion="user">` in `main.tsx`, and a media query in `index.css` that stops CSS animations. Use `useReducedMotion()` for anything they can't reach.
 
 ## Components
 
+Reuse what is in `src/components/design/` and `src/components/ui/` before building anything new.
+
 ### Buttons
 
-- **Shape:** 8px radius (`--radius-xl`) across all variants; 44px minimum touch height on the CSS-class `.btn` variants.
-- **Primary:** Clinical Teal background, white text, no border, 9px/14px padding, 600 weight, 13px text. Hover darkens to the teal-fg tone.
-- **Ghost:** Surface background, Text color, 1px Border — the default, low-emphasis variant. Hover fills to Surface Muted.
-- **Danger:** Alert Red background, white text — destructive actions only.
-- **Accent-soft:** Clinical-teal-soft background with teal-border and teal-fg text — a lower-emphasis alternative to full Primary, used where teal is appropriate but the action isn't the single primary CTA.
-- **Disabled:** 0.5 opacity, `not-allowed` cursor, applied uniformly across variants.
+There are two button APIs. Their "ghost" variants differ.
 
-### Chips / Tags
+| Look                        | `PtButton` variant | CSS class        |
+| --------------------------- | ------------------ | ---------------- |
+| Deep teal fill, white text  | `primary`          | `.btn-primary`   |
+| Surface fill, 1px border    | `ghost` (default)  | `.btn-secondary` |
+| No fill or border           | —                  | `.btn-ghost`     |
+| Red fill, white text        | `danger`           | `.btn-danger`    |
+| Soft teal fill, teal border | `accent-soft`      | —                |
 
-- **TagChip:** soft-fill background + matching border + a small (6px) solid dot in the semantic hue + an uppercase uppercase-label pill (10.5px, 600 weight, 1.2px tracking) + optional freeform text, all in one pill at 7px radius.
-- **QuickTagButton:** a full-width row variant of the same semantic-dot pattern, Surface background with Border, used as a tappable list item rather than an inline pill.
+- CSS variants need the base class: `btn btn-primary`.
+- `.btn` and `PtButton` both enforce the 44px touch target. Don't override `.btn`'s type size on standalone actions.
+- Compact `.btn` overrides (`py-0.5 text-sm`) are for buttons inside inline banners only.
+- `accent-soft` is for teal actions that are not the screen's primary one.
 
-### Cards / Containers
+### Cards
 
-- **Corner Style:** 14px default (SurfaceCard), 6–8px for the CSS `.card` / `.card-hero` utility classes depending on hero vs. standard.
-- **Background:** Surface (white) by default; Surface Muted when `muted` is set (e.g. nested/inset content).
-- **Shadow Strategy:** sm for `.card`, md (plus an inset top highlight) for `.card-hero`.
-- **Border:** 1px Border color, omit-able via a `bordered={false}` prop for edge-to-edge contexts.
+- `SurfaceCard`: the default. No shadow or padding unless you pass it; `muted` for inset content, `bordered={false}` for edge-to-edge.
+- `.card`: 24px padding, `--shadow-sm`. `.card-hero`: 32px padding, `--shadow-md`, inner top highlight.
+- Don't set an inline `border-radius` on a card-like container; use one of these.
 
-### Inputs / Fields
+### Inputs
 
-- **Style:** Surface background, 1px Border, 8px radius, 14px (16px on mobile to avoid iOS auto-zoom).
-- **Focus:** Border shifts to Clinical Teal plus a 3px soft teal glow ring (`rgba(14,165,168,0.22)`) — no layout shift, pure color/glow change.
-- **Placeholder:** Text-3 (the lightest text tone).
+Use `Field`, `TextInput` and `Select` from `src/components/ui/Field.tsx`; they apply the `.input` class. Text is 16px, which also stops iOS zooming on focus. Focus shifts the border to teal and shows the global focus ring.
 
-### Navigation
+### Status badges and dots
 
-- Sidebar-driven on desktop (~220px fixed column), collapsing to a drawer with a dark scrim overlay (`--color-pt-overlay`) below 768px. Primary nav row hides below 1024px in favor of the sidebar; global search input hides below 768px in favor of the mobile drawer's own affordance.
+`StatusBadge` pairs a dot with a label. `StatusDot` is a small solid circle that can pulse: an expanding ring for live states, a two-beat heartbeat for active recording. This is the one place motion carries meaning on its own.
 
-### Status Dot (signature component)
+### Menus, drawers and modals
 
-A small solid-color circle (6–8px) used two ways: as the colored marker inside a TagChip/QuickTagButton (static, semantic-hue), and as a "live" indicator with a two-part animated pulse — a calm outward-scaling ring (`pts-pulse-calm` / `pts-pulse`) for ambient live states, and a sharper two-beat "heartbeat" scale (`pts-heartbeat`) specifically for the active-recording dot. This is the one place the system allows motion to carry meaning on its own.
+- Dismissable surfaces use the shared `useDismissable` hook: Escape and outside click close them. `ClipsDrawer` opts out of outside click.
+- Modals use `Modal` from `src/components/ui/`, which makes the background inert, moves focus in, returns it on close, and handles Escape.
 
-## Do's and Don'ts
+### Destructive confirmations
 
-### Do:
+Never use native `confirm()`. Show an inline caution banner; `ConfirmBanner` implements it. The rules are in [invariants.md](docs/invariants.md#destructive-actions-use-inline-confirmation).
 
-- **Do** keep Clinical Teal to one primary action or live-state indicator per screen.
-- **Do** express every semantic color as the soft-fill/border/foreground triad, never a bare saturated hue.
-- **Do** use tabular-nums (`.tnum`/`.font-mono`) for any numeral that updates live (timers, counts) so digits don't jitter.
-- **Do** respect `prefers-reduced-motion` — all transitions collapse to ~120ms and animations to near-zero duration.
-- **Do** keep the radius scale within 4–14px; nothing sharp, nothing pill-shaped except status dots.
+### Toasts
 
-### Don't:
+Call `toast.success()`, `.error()` or `.warning()` from `sonner`, in hooks or event handlers, never during render. `AppShell` mounts the one `<Toaster>`; don't add a second system.
 
-- **Don't** add a second saturated accent color — route it through one of the four existing muted semantic roles instead.
-- **Don't** add drop shadows for visual weight; shadow strength must track actual z-order (page < card < dropdown < modal).
-- **Don't** introduce a second type family; use JetBrains Mono + tabular-nums for numeric/timer contexts instead of a new display face.
-- **Don't** let entry-page (dark backdrop, framed card) treatment bleed into the logged-in app shell, or vice versa — they are deliberately distinct registers.
+### Error boundary
+
+`ErrorBoundary` wraps the whole app and shows a reload card. Nest another only where a component needs isolated failure, such as a third-party widget.
+
+## Accessibility
+
+The target is WCAG AA in both themes.
+
+- Text contrast is at least 4.5:1. For small teal text use `pt-accent-fg`, not `pt-accent`.
+- Touch targets are at least 44px.
+- Every interactive element shows the global `:focus-visible` ring. Never remove `outline` without a replacement.
+- Never signal by color alone; pair it with an icon or label.
+- In a confirmation, any `autoFocus` goes on the safe choice, never the destructive one.

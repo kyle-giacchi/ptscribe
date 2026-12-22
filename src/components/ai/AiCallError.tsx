@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { AlertTriangle, Cloud, RefreshCw, X } from 'lucide-react';
 import { AiCallError as AiCallErrorClass, friendlyAiError } from '@/services/ai/errors';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 
 interface Props {
   error: AiCallErrorClass;
@@ -23,6 +25,7 @@ export function AiCallError({
   fallback,
 }: Props) {
   const friendly = friendlyAiError(error);
+  const [pendingFallback, setPendingFallback] = useState(false);
 
   function handleAction() {
     if (friendly.action === 'refresh') {
@@ -30,7 +33,7 @@ export function AiCallError({
       return;
     }
     if (friendly.action === 'open_settings') {
-      window.location.assign('/settings');
+      window.location.assign('/settings/api');
       return;
     }
     if (friendly.action === 'signin') {
@@ -105,9 +108,7 @@ export function AiCallError({
               type="button"
               className="btn btn-ghost"
               style={{ minHeight: 32, padding: '4px 10px', fontSize: 'var(--text-sm)' }}
-              onClick={() => {
-                if (window.confirm(fallback.confirm)) fallback.onUse();
-              }}
+              onClick={() => setPendingFallback(true)}
             >
               <Cloud size={12} strokeWidth={2} style={{ marginRight: 4 }} />
               {fallback.label}
@@ -125,6 +126,19 @@ export function AiCallError({
             </button>
           ) : null}
         </div>
+        {fallback && pendingFallback ? (
+          <div style={{ marginTop: 8 }}>
+            <ConfirmBanner
+              message={fallback.confirm}
+              confirmLabel="Yes, use cloud once"
+              onCancel={() => setPendingFallback(false)}
+              onConfirm={() => {
+                setPendingFallback(false);
+                fallback.onUse();
+              }}
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   );

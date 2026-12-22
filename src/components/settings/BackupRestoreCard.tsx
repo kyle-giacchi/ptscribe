@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Eyebrow, PtButton, SurfaceCard } from '@/components/design';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { useAppData } from '@/contexts/AppDataProvider';
 import { exportBackup, importBackup } from '@/services/BackupService';
 import { vault } from '@/lib/vault/vault';
@@ -11,14 +12,9 @@ import { downloadFile } from '@/utils/download';
 export function BackupRestoreCard() {
   const { appData, bulkUpdate } = useAppData();
   const importRef = useRef<HTMLInputElement>(null);
+  const [pendingExport, setPendingExport] = useState(false);
 
   async function handleExport() {
-    if (!vault.isUnlocked()) {
-      const ok = window.confirm(
-        'The vault is not enabled. This backup will contain unencrypted clinical data. Continue?',
-      );
-      if (!ok) return;
-    }
     try {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const text = await exportBackup(appData);
@@ -66,14 +62,17 @@ export function BackupRestoreCard() {
       <div style={{ display: 'grid', gap: 10 }}>
         <Eyebrow>Backup &amp; restore</Eyebrow>
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-pt-text-3)', margin: 0 }}>
-          Your patient list, sessions, notes, templates, and exercises are exported as a single JSON
-          file. Audio recordings stay in this browser and are not part of the JSON backup.
+          Saves patients, sessions, notes, templates and exercises to one file. Audio recordings are
+          not included.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <PtButton
             variant="ghost"
             iconLeft={<Download size={14} strokeWidth={2} />}
-            onClick={handleExport}
+            onClick={() => {
+              if (vault.isUnlocked()) void handleExport();
+              else setPendingExport(true);
+            }}
           >
             Download backup
           </PtButton>
@@ -96,6 +95,17 @@ export function BackupRestoreCard() {
             }}
           />
         </div>
+        {pendingExport && (
+          <ConfirmBanner
+            message="The vault is not enabled. This backup will contain unencrypted clinical data."
+            confirmLabel="Yes, download"
+            onCancel={() => setPendingExport(false)}
+            onConfirm={() => {
+              setPendingExport(false);
+              void handleExport();
+            }}
+          />
+        )}
       </div>
     </SurfaceCard>
   );

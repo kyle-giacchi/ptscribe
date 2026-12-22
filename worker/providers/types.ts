@@ -67,6 +67,8 @@ export interface ProviderAdapter {
   buildRequest(input: BuildRequestInput): ProviderRequest;
   /** Pull the raw text content out of this provider's success payload ("" if none). */
   extractText(json: unknown): string;
+  /** True when the reply stopped at the output-token cap, so it is incomplete. */
+  isTruncated(json: unknown): boolean;
   /** Minimal live call (a models-list GET — no token spend) to validate the key. */
   validateKey(apiKey: string): Promise<ValidateResult>;
 }

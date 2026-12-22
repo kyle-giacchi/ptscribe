@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Field, TextInput, Select } from '@/components/ui/Field';
 import { PtButton } from '@/components/design';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { useSettings } from '@/contexts/SettingsProvider';
 import {
   testConnection,
@@ -40,17 +41,21 @@ export function SelfHostedEndpointCard({ provider }: Props) {
   const [apiKey, setApiKey] = useState(saved?.apiKey ?? '');
   const [models, setModels] = useState<string[]>(saved?.model ? [saved.model] : []);
   const [testing, setTesting] = useState(false);
+  const [pendingSave, setPendingSave] = useState<{ baseUrl: string; model: string } | null>(null);
 
   const urlError = baseUrl.trim() ? validateEndpointUrl(baseUrl) : null;
 
-  function persist(next: SelfHostedEndpoint) {
+  function persist(next: { baseUrl: string; model: string }) {
+    setPendingSave(null);
+    const endpoint: SelfHostedEndpoint = { ...next, apiKey: apiKey || undefined };
     updateAi({
       generation: {
         ...generation,
         model: next.model,
-        endpoints: { ...generation.endpoints, [provider]: next },
+        endpoints: { ...generation.endpoints, [provider]: endpoint },
       },
     });
+    toast.success('Endpoint saved');
   }
 
   async function runTest() {
@@ -94,13 +99,10 @@ export function SelfHostedEndpointCard({ provider }: Props) {
     // Loopback stays on this machine, so it needs no warning.
     const normalized = normalizeBaseUrl(baseUrl);
     if (provider === 'network' && normalized !== normalizeBaseUrl(saved?.baseUrl ?? '')) {
-      const ok = window.confirm(
-        `Notes generated in-network will be sent to ${normalized}. Only use a server your clinic controls.`,
-      );
-      if (!ok) return;
+      setPendingSave({ baseUrl: normalized, model });
+      return;
     }
-    persist({ baseUrl: normalized, model, apiKey: apiKey || undefined });
-    toast.success('Endpoint saved');
+    persist({ baseUrl: normalized, model });
   }
 
   return (
@@ -109,7 +111,10 @@ export function SelfHostedEndpointCard({ provider }: Props) {
         <TextInput
           placeholder={COPY[provider].placeholder}
           value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
+          onChange={(e) => {
+            setBaseUrl(e.target.value);
+            setPendingSave(null);
+          }}
         />
       </Field>
       {urlError ? (
@@ -143,7 +148,10 @@ export function SelfHostedEndpointCard({ provider }: Props) {
           label="Model"
           hint="An 8B model or larger produces usable notes; smaller ones drift."
         >
-          <Select value={saved?.model ?? ''} onChange={(e) => save(e.target.value)}>
+          <Select
+            value={pendingSave?.model ?? saved?.model ?? ''}
+            onChange={(e) => save(e.target.value)}
+          >
             <option value="" disabled>
               Pick a model…
             </option>
@@ -154,6 +162,14 @@ export function SelfHostedEndpointCard({ provider }: Props) {
             ))}
           </Select>
         </Field>
+      )}
+      {pendingSave && (
+        <ConfirmBanner
+          message={`Notes generated in-network will be sent to ${pendingSave.baseUrl}. Only use a server your clinic controls.`}
+          confirmLabel="Yes, use this server"
+          onCancel={() => setPendingSave(null)}
+          onConfirm={() => persist(pendingSave)}
+        />
       )}
 
       <details

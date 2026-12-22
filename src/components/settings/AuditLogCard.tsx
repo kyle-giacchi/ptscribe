@@ -14,8 +14,8 @@ export function AuditLogCard() {
             lineHeight: 1.5,
           }}
         >
-          Hash-chained record of vault access, note generation, and backup events. Use "Verify
-          chain" to confirm no entries were deleted or modified.
+          A tamper-evident record of unlocks, note generation and backups. Verify chain checks that
+          no entry was changed or removed.
         </p>
         <AuditLogPanel />
       </div>

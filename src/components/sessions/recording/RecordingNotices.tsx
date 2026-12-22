@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { CheckCircle2, AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import { MAX_AUDIO_BYTES } from '@/lib/audioLimits';
 import type { UseWebSpeechTranscript } from '@/hooks/useLiveTranscript';
 import { StatusBanner } from './StatusBanner';
@@ -44,50 +44,21 @@ export function RecordingSizeHint({
   return null;
 }
 
-/**
- * Renders the live elapsed minutes (rounded) by subscribing to the recorder
- * duration store, so the soft-warn banner copy stays current without re-rendering
- * its host. Used inside the soft-warn StatusBanner.
- */
-export function RecordingElapsedMinutes({
-  subscribeDuration,
-  getDurationSec,
-}: {
-  subscribeDuration: (cb: () => void) => () => void;
-  getDurationSec: () => number;
-}) {
-  const durationSec = useSyncExternalStore(subscribeDuration, getDurationSec, getDurationSec);
-  return <>{Math.round(durationSec / 60)}</>;
-}
-
 export function RecordingNotices({
   recorderError,
-  webspeechProvider,
+  captionsOn,
   liveSupported,
   liveError,
   hasFailedClip,
 }: {
   recorderError: string | null;
-  webspeechProvider: boolean;
+  captionsOn: boolean;
   liveSupported: boolean;
   liveError: string | null;
   hasFailedClip: boolean;
 }) {
   return (
     <>
-      {webspeechProvider && (
-        <div
-          className="flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-medium"
-          style={{
-            background: 'var(--color-pt-accent-soft)',
-            color: 'var(--color-pt-accent-fg)',
-            border: '1px solid var(--color-pt-accent-border)',
-          }}
-        >
-          <CheckCircle2 size={10} strokeWidth={2.5} />
-          Local Transcription Enabled
-        </div>
-      )}
       {recorderError && (
         <StatusBanner icon={<AlertTriangle className="h-3.5 w-3.5" />} color="negative">
           {recorderError}
@@ -98,17 +69,11 @@ export function RecordingNotices({
           One or more clips failed to transcribe. Open the Transcription step to retry.
         </StatusBanner>
       )}
-      {webspeechProvider && !liveSupported && (
+      {captionsOn && !liveSupported && (
         <StatusBanner icon={<Info className="h-3.5 w-3.5" />} color="info">
-          This browser doesn&apos;t support live transcription. Switch transcription to Cloudflare
-          in Settings to transcribe recordings.
+          This browser doesn&apos;t support live captions. Your recording is still transcribed on
+          this device.
         </StatusBanner>
-      )}
-      {webspeechProvider && liveSupported && (
-        <p className="text-sm" style={{ color: 'var(--color-pt-text-2)' }}>
-          Browser transcription can&apos;t tell speakers apart, which can muddle the generated note.
-          Upgrade to Cloudflare Nova-3 for speaker labeling.
-        </p>
       )}
       {liveSupported && liveError && (
         <StatusBanner icon={<AlertTriangle className="h-3.5 w-3.5" />} color="negative">
@@ -131,7 +96,7 @@ function liveErrorHint(err: string): string {
     case 'network':
       return 'Browser speech recognition was blocked — this is common in private/incognito mode. Your recording is still being saved and can be transcribed after.';
     default:
-      return 'Switch to Cloudflare in Settings to transcribe saved clips instead.';
+      return 'Your recording is still being saved and can be transcribed after.';
   }
 }
 

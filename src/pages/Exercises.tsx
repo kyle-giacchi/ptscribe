@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Building2, Copy, Lock, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { Modal } from '@/components/ui/Modal';
 import { Field, TextInput, Select } from '@/components/ui/Field';
 import { Eyebrow, PtButton, SurfaceCard } from '@/components/design';
@@ -24,6 +25,7 @@ export function Exercises({ embedded = false }: { embedded?: boolean } = {}) {
   const [region, setRegion] = useState<'all' | BodyRegion>('all');
   const [editing, setEditing] = useState<Exercise | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   // Org shared exercises are read-only and live only in OrgConfig context (never
   // in AppData). We merge them in for display; cloning copies one into the
@@ -230,6 +232,7 @@ export function Exercises({ embedded = false }: { embedded?: boolean } = {}) {
                       <PtButton
                         variant="ghost"
                         style={{ padding: '4px 8px', fontSize: 'var(--text-xs)' }}
+                        aria-label={`Edit ${e.name}`}
                         onClick={() => setEditing(e)}
                       >
                         <Pencil size={12} />
@@ -241,15 +244,25 @@ export function Exercises({ embedded = false }: { embedded?: boolean } = {}) {
                           fontSize: 'var(--text-xs)',
                           color: 'var(--color-pt-red)',
                         }}
-                        onClick={() => {
-                          if (confirm(`Delete "${e.name}"?`)) removeExercise(e.id);
-                        }}
+                        aria-label={`Delete ${e.name}`}
+                        onClick={() => setPendingDelete(e.id)}
                       >
                         <Trash2 size={12} />
                       </PtButton>
                     </div>
                   )}
                 </div>
+                {pendingDelete === e.id && (
+                  <ConfirmBanner
+                    message={`Delete "${e.name}"?`}
+                    confirmLabel="Yes, delete"
+                    onCancel={() => setPendingDelete(null)}
+                    onConfirm={() => {
+                      setPendingDelete(null);
+                      removeExercise(e.id);
+                    }}
+                  />
+                )}
                 <p
                   style={{
                     fontSize: 'var(--text-sm)',

@@ -1,72 +1,43 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defaultClientConditions, defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'node:path';
 import fs from 'node:fs';
-import { viteStaticCopy } from 'vite-plugin-static-copy';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { gzipSync } from 'node:zlib';
 
-const ML_ASSETS: Record<string, { file: string; contentType: string }> = {
-  '/silero_vad_legacy.onnx': {
-    file: 'node_modules/@ricky0123/vad-web/dist/silero_vad_legacy.onnx',
-    contentType: 'application/octet-stream',
-  },
-  '/ort-wasm-simd-threaded.wasm': {
-    file: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
-    contentType: 'application/wasm',
-  },
-  '/ort-wasm-simd-threaded.mjs': {
-    file: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
-    contentType: 'text/javascript',
-  },
-  // transformers.js bundles its OWN onnxruntime-web (see @huggingface/transformers'
-  // nested node_modules) at a different version from the top-level one the VAD uses,
-  // and its browser build hard-codes the *asyncify* artifact names. Serve that exact
-  // pair so whisper.worker/privacyFilter.worker can pin wasmPaths to our origin
-  // instead of transformers' jsdelivr default, which CSP `connect-src 'self'` blocks.
-  '/ort-wasm-simd-threaded.asyncify.wasm': {
-    file: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm',
-    contentType: 'application/wasm',
-  },
-  '/ort-wasm-simd-threaded.asyncify.mjs': {
-    file: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs',
-    contentType: 'text/javascript',
-  },
-  // Nested copy, matching the asyncify pair above (must match the onnxruntime-web
-  // version transformers.js actually resolves at runtime — the top-level package's
-  // JSEP wasm is a different version and 0.7 MiB larger, tripping Cloudflare's 25 MiB
-  // per-static-asset limit; the nested one doesn't).
-  '/ort-wasm-simd-threaded.jsep.wasm': {
-    file: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
-    contentType: 'application/wasm',
-  },
-  '/ort-wasm-simd-threaded.jsep.mjs': {
-    file: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
-    contentType: 'text/javascript',
-  },
-};
+// The onnxruntime build transformers.js uses for both WebGPU and CPU. Resolved from
+// transformers because it pins its own version, and the glue and wasm must match it.
+const requireFromTransformers = createRequire(
+  createRequire(import.meta.url).resolve('@huggingface/transformers'),
+);
+const ortGlue = requireFromTransformers.resolve(
+  'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs',
+);
 
-function serveMLAssetsDev(): Plugin {
-  return {
-    name: 'serve-ml-assets-dev',
-    apply: 'serve',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const asset = ML_ASSETS[req.url ?? ''];
-        if (asset) {
-          res.setHeader('Content-Type', asset.contentType);
-          fs.createReadStream(path.resolve(__dirname, asset.file)).pipe(res);
-        } else {
-          next();
-        }
-      });
-    },
-  };
+/**
+ * Gzip the wasm once per version: raw, it is over Cloudflare's 25 MiB asset limit.
+ * Not named `.gz`, which servers send as Content-Encoding and browsers then unpack.
+ */
+function gzippedOrtWasm(): string {
+  const wasm = fs.readFileSync(ortGlue.replace(/\.mjs$/, '.wasm'));
+  const hash = createHash('sha256').update(wasm).digest('hex').slice(0, 16);
+  const dir = path.resolve(import.meta.dirname, 'node_modules/.cache/ptscribe');
+  const out = path.join(dir, `ort-asyncify-${hash}.wasmgz`);
+  if (!fs.existsSync(out)) {
+    fs.mkdirSync(dir, { recursive: true });
+    // Rename into place so an interrupted write is never mistaken for a finished one.
+    const tmp = `${out}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, gzipSync(wasm, { level: 9 }));
+    fs.renameSync(tmp, out);
+  }
+  return out;
 }
 
 export default defineConfig({
   plugins: [
     react(),
-    serveMLAssetsDev(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
@@ -92,6 +63,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globIgnores: ['**/*.onnx', '**/*.wasm', '**/ort-wasm-simd-threaded*.mjs'],
         navigateFallback: 'index.html',
+        // Navigations to the Worker (magic links) must not get the cached SPA.
+        navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
             // Never cache AI/transcription API calls
@@ -104,22 +77,11 @@ export default defineConfig({
             // expiration plugin purges proactively, independent of storage
             // pressure). Files are content-hashed, so a stale entry is benign;
             // maxEntries LRU bounds the store. See ADR-0002.
-            urlPattern: /\.(onnx|wasm)$/,
+            urlPattern: /\.(onnx|wasm|wasmgz)$|ort-wasm-simd-threaded.*\.mjs$/,
             handler: 'CacheFirst',
             options: {
               cacheName: 'ml-assets',
               expiration: { maxEntries: 10 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          {
-            // WASM JS module (incl. JSEP/WebGPU variant) — cacheable, loaded on
-            // every whisper/pii/webgpu session
-            urlPattern: /ort-wasm-simd-threaded.*\.mjs$/,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'ml-assets',
-              expiration: { maxEntries: 5 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },
@@ -140,56 +102,17 @@ export default defineConfig({
         ],
       },
     }),
-    viteStaticCopy({
-      targets: [
-        {
-          src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_legacy.onnx',
-          dest: '.',
-          rename: { stripBase: true, name: 'silero_vad_legacy.onnx' },
-        },
-        {
-          src: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.wasm' },
-        },
-        {
-          src: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.mjs' },
-        },
-        {
-          src: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.asyncify.wasm' },
-        },
-        {
-          src: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.asyncify.mjs' },
-        },
-        {
-          // Nested copy — see the ML_ASSETS comment above for why (must match the
-          // onnxruntime-web version transformers.js resolves at runtime; the
-          // top-level package's JSEP wasm is 0.7 MiB larger and trips Cloudflare's
-          // 25 MiB per-asset limit).
-          src: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.jsep.wasm' },
-        },
-        {
-          src: 'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
-          dest: '.',
-          rename: { stripBase: true, name: 'ort-wasm-simd-threaded.jsep.mjs' },
-        },
-      ],
-    }),
   ],
   optimizeDeps: {
-    exclude: ['@huggingface/transformers'],
+    exclude: ['@huggingface/transformers', 'ort-asyncify.mjs?url'],
   },
   resolve: {
+    // Without this, onnxruntime's bundled entry makes Vite emit its raw wasm too.
+    conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      'ort-asyncify.mjs?url': `${ortGlue}?url`,
+      'ort-asyncify.wasmgz?url': `${gzippedOrtWasm()}?url`,
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   server: {

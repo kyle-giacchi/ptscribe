@@ -76,7 +76,10 @@ export function Modal({ open, onClose, title, size = 'md', children }: Props) {
             aria-labelledby={title ? titleId : undefined}
             ref={dialogRef}
             tabIndex={-1}
-            className={cn('card-hero relative w-full space-y-4 outline-none', SIZE[size])}
+            className={cn(
+              'card-hero relative max-h-full w-full space-y-4 overflow-y-auto outline-none',
+              SIZE[size],
+            )}
             style={{
               paddingTop: 'calc(2rem + env(safe-area-inset-top))',
               paddingBottom: 'calc(2rem + env(safe-area-inset-bottom))',

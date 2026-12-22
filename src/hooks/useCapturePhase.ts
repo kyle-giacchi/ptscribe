@@ -1,30 +1,21 @@
-// This hook deliberately keeps "always-current" refs (durationSecRef,
-// recorderStatusRef, the *Ref latest-closure handles for the subscribe-once
-// RecorderEvent handler) and writes the recorder's imperative chunk sink
-// (`recorder.onChunk.current`) during render. react-hooks v7's compiler-flavour
-// rules flag all of these; the patterns are load-bearing here and predate the
-// rule. Modernising them is its own task.
-/* eslint-disable react-hooks/refs, react-hooks/immutability */
+// The "always-current" refs (the take's collaborators, the recorder status) are
+// written during render on purpose; react-hooks v7's compiler rules flag that.
+/* eslint-disable react-hooks/refs */
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { useNotifications } from '@/contexts/NotificationsProvider';
 import { audioRepository } from '@/services/AudioRepository';
-import { applyTierWrite } from '@/services/transcript/promoteTier';
-import { runCaptureEnd } from '@/services/capture/runCaptureEnd';
-import {
-  transcribeLocally,
-  whisperLoader,
-  LOCAL_WHISPER_DEFAULT_MODEL,
-} from '@/services/ai/client/localWhisper';
+import { createTake, type TakeDeps } from '@/services/capture/take';
+import { whisperLoader } from '@/services/ai/client/localWhisper';
 import { MAX_AUDIO_BYTES } from '@/lib/audioLimits';
-import { resetLiveWhisperStats } from '@/lib/debug/liveWhisperStats';
-import { createLiveTranscriber, type LiveTranscriber } from '@/services/transcript/liveTranscriber';
+import { checkStorageRoom } from '@/lib/persistentStorage';
 import { playAlertChime } from '@/components/sessions/recording/playAlertChime';
 import type { AdvisoryAction } from './sessionMachine/recordingAdvisories';
 import type { SessionMachineAction, UploadStatus } from './sessionMachine/types';
 import type { UseRecorder } from './useRecorder';
 import type { UseWebSpeechTranscript } from './useLiveTranscript';
+import type { TranscriptOwner } from './useTranscript';
 import type { Session, SessionClip, Settings } from '@/types';
 
 interface UseCapturePhaseParams {
@@ -35,21 +26,13 @@ interface UseCapturePhaseParams {
   transcriptionProviderOverride?: 'webspeech' | 'none' | null;
   sortedClips: SessionClip[];
   settings: Settings;
+  transcript: Pick<TranscriptOwner, 'beginCapture' | 'captured'>;
   patchSession: (patch: Partial<Session>) => void;
   patchClips: (mapper: (clips: SessionClip[]) => SessionClip[]) => void;
   patchClip: (clipId: string, patch: Partial<SessionClip>) => void;
   uploadStatus: UploadStatus;
   dispatch: Dispatch<SessionMachineAction>;
 }
-
-/**
- * Mirrors the clip mutations a call already sent through `patchClips`, so
- * Capture-end can work from a clip list that is current *now*, rather than
- * deferring a frame and hoping React committed in between. Kept in a ref
- * (`stagedClipsRef`) and consumed internally by `endCapture` — callers no
- * longer thread it through. This is what removes the `setTimeout(…, 0)` hacks.
- */
-type ClipsPatch = (clips: SessionClip[]) => SessionClip[];
 
 interface CapturePhaseResult {
   backgroundWarningDismissed: boolean;
@@ -59,14 +42,15 @@ interface CapturePhaseResult {
   uploadStatus: UploadStatus;
   handleStartRecording: () => Promise<void>;
   handleFinishedRecording: () => Promise<void>;
+  rotateClip: () => Promise<void>;
   handlePauseResume: () => void;
   handleStopAndFinish: () => void;
   handleUploadAudio: (file: File) => Promise<string | null>;
   handleDeleteClip: (clipId: string) => Promise<void>;
   /** Runs the Capture-end pipeline and applies its result. Never navigates. */
   endCapture: () => Promise<void>;
-  silencedMergedBlob: Blob | null;
-  reset: () => void;
+  /** A stopped take is still being saved or compiled into the transcript. */
+  finishing: boolean;
 }
 
 export function useCapturePhase({
@@ -77,6 +61,7 @@ export function useCapturePhase({
   transcriptionProviderOverride,
   sortedClips,
   settings,
+  transcript,
   patchSession,
   patchClips,
   patchClip,
@@ -88,46 +73,45 @@ export function useCapturePhase({
   const [backgroundWarningDismissed, setBackgroundWarningDismissed] = useState(false);
   const [backgrounded, setBackgrounded] = useState(false);
   const [whisperBubbles, setWhisperBubbles] = useState<string[]>([]);
-  const [silencedMergedBlob, setSilencedMergedBlob] = useState<Blob | null>(null);
 
-  // Always-current ref so the live-transcript callback reads the latest duration.
-  // Read from the recorder's live-duration store (updated every tick) rather than
-  // the low-frequency `durationSec` state, which now only commits on pause/stop.
-  const durationSecRef = useRef(0);
-  durationSecRef.current = recorder.getDurationSec();
+  // False once the page is left (re-armed for StrictMode's double mount).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  // Always-current status so the (subscribe-once) event handler can guard on it.
-  const recorderStatusRef = useRef(recorder.status);
-  recorderStatusRef.current = recorder.status;
+  // Always-current collaborators for the take, which outlives single renders.
+  const depsRef = useRef<TakeDeps>(null!);
+  depsRef.current = {
+    session,
+    recorder,
+    webSpeech,
+    webSpeechEnabled,
+    livePreview: transcriptionProviderOverride !== 'none',
+    sortedClips,
+    silenceDetection: settings.audio.silenceDetection,
+    transcript,
+    patchSession,
+    patchClips,
+    patchClip,
+    isMounted: () => mountedRef.current,
+    setBubbles: setWhisperBubbles,
+    setError: (message) => dispatch({ type: 'error/set', message }),
+    showReview: () => dispatch({ type: 'view/setTab', tab: 'review' }),
+    notify: addNotification,
+  };
 
-  // Tracks the clip currently being recorded, so stop() knows which clip to update.
-  const activeClipIdRef = useRef<string | null>(null);
-
-  // The T1 live-preview engine (leaky bucket, drain rule, drop counting) lives
-  // in its own module now. `patchClip` does functional updates and
-  // `activeClipIdRef` is always current, so freezing this closure is safe.
-  const [live] = useState<LiveTranscriber>(() =>
-    createLiveTranscriber({
-      transcribe: (blob) => transcribeLocally(blob, LOCAL_WHISPER_DEFAULT_MODEL),
-      onText: (segments) => {
-        setWhisperBubbles(segments);
-        const clipId = activeClipIdRef.current;
-        if (clipId) patchClip(clipId, { t1Transcript: segments.join(' ') });
-      },
-    }),
+  // Reactive view of the take's unfinished work. A count, because it overlaps.
+  const [pendingFinishes, setPendingFinishes] = useState(0);
+  const [take] = useState(() =>
+    createTake(
+      () => depsRef.current,
+      (delta) => setPendingFinishes((n) => n + delta),
+    ),
   );
-
-  // Prevents concurrent saves for the same clipId from corrupting each other mid-encryption.
-  const isSavingRef = useRef<Set<string>>(new Set());
-
-  // The clip-mutation replay from the last handleFinishedRecording, consumed
-  // once by the endCapture that follows it. Reset to identity after each use so
-  // a bare endCapture() (upload flow) never replays a stale record-stop patch.
-  const stagedClipsRef = useRef<ClipsPatch>((c) => c);
-
-  // Used by the auto-stop finalization effect to always call the latest closure.
-  const handleFinishedRecordingRef = useRef<() => Promise<void>>(async () => {});
-  const endCaptureRef = useRef<() => Promise<void>>(async () => {});
 
   // Auto-clear terminal upload states after 3 s.
   useEffect(() => {
@@ -162,214 +146,12 @@ export function useCapturePhase({
   // When Web Speech is enabled, persist live captions to t1Transcript continuously.
   useEffect(() => {
     if (!webSpeechEnabled) return;
-    const clipId = activeClipIdRef.current;
+    const clipId = take.activeClipId();
     if (!clipId || !webSpeech.accumulatedText.trim()) return;
     patchClip(clipId, { t1Transcript: webSpeech.accumulatedText.trim() });
-    // patchClip uses functional updates and activeClipIdRef is a stable ref — safe to omit.
+    // patchClip uses functional updates and `take` is stable — safe to omit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webSpeech.accumulatedText, webSpeechEnabled]);
-
-  // ── Recording controls ───────────────────────────────────────────────────
-  async function handleStartRecording() {
-    dispatch({ type: 'error/set', message: null });
-    if (!session) return;
-
-    const clipId = crypto.randomUUID();
-    const now = Date.now();
-    activeClipIdRef.current = clipId;
-    patchClips((clips) => [
-      ...clips,
-      {
-        id: clipId,
-        index: clips.length,
-        durationSec: 0,
-        status: 'pending',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ]);
-    patchSession({ status: 'recording' });
-
-    setWhisperBubbles([]);
-    live.reset();
-    resetLiveWhisperStats();
-    // 'none' override means record-now-transcribe-later: skip the live Whisper
-    // preview pipeline so no chunks are sent to the (possibly unavailable) worker.
-    recorder.onChunk.current = transcriptionProviderOverride === 'none' ? null : live.push;
-
-    const ok = await recorder.start(clipId);
-    if (!ok) {
-      activeClipIdRef.current = null;
-      patchClips((clips) => clips.filter((c) => c.id !== clipId));
-      patchSession({ status: 'draft' });
-      toast.error(
-        'Could not access microphone. Check that microphone permission is granted in your browser settings.',
-      );
-      return;
-    }
-
-    if (webSpeechEnabled && webSpeech.supported) {
-      webSpeech.reset();
-      webSpeech.start(() => durationSecRef.current);
-    }
-  }
-
-  async function handlePauseResumeAsync() {
-    if (recorder.status === 'recording') {
-      recorder.pause();
-      if (webSpeechEnabled) webSpeech.stop();
-      // Drain any in-flight Whisper work so the result appears as a bubble before pausing.
-      const currentT1 = await live.flush();
-      const clipId = activeClipIdRef.current;
-      if (clipId && currentT1) {
-        patchClip(clipId, { t1Transcript: currentT1 });
-      }
-      const prevT1Texts = sortedClips
-        .filter((c) => c.id !== clipId)
-        .map((c) => c.t1Transcript?.trim())
-        .filter((t): t is string => Boolean(t));
-      const allT1Texts = [...prevT1Texts, ...(currentT1 ? [currentT1] : [])];
-      if (allT1Texts.length > 0) {
-        patchSession({ t1Transcript: allT1Texts.join('\n\n') });
-      }
-    } else if (recorder.status === 'paused') {
-      recorder.resume();
-      recorder.onChunk.current = transcriptionProviderOverride === 'none' ? null : live.push;
-      if (webSpeechEnabled && webSpeech.supported) webSpeech.start(() => durationSecRef.current);
-    }
-  }
-
-  function handlePauseResume() {
-    void handlePauseResumeAsync();
-  }
-
-  async function handleFinishedRecording(): Promise<void> {
-    // Every clip mutation below goes through `stage`, which both persists it and
-    // records it into `stagedClipsRef` so the Capture-end pass that follows can
-    // work from a clip list that is current *now*, rather than deferring a frame
-    // and hoping React committed in between.
-    let staged: ClipsPatch = (c) => c;
-    stagedClipsRef.current = staged;
-    const stage = (fn: ClipsPatch) => {
-      const prev = staged;
-      staged = (c) => fn(prev(c));
-      stagedClipsRef.current = staged;
-      patchClips(fn);
-    };
-    // Mirrors patchClip exactly, updatedAt bump included.
-    const stageClip = (id: string, patch: Partial<SessionClip>) =>
-      stage((clips) =>
-        clips.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: Date.now() } : c)),
-      );
-
-    if (!session) return;
-    const clipId = activeClipIdRef.current;
-
-    // Stop accepting new chunks immediately, then drain any in-flight Whisper
-    // work so the last spoken segment's transcription lands before we clear clipId.
-    recorder.onChunk.current = null;
-    const whisperT1 = await live.flush();
-
-    activeClipIdRef.current = null;
-
-    const finalBlob = await recorder.stop();
-    // Read the live store snapshot — `stop()` has committed the final paused
-    // value to it synchronously, and unlike `recorder.durationSec` state it is
-    // not subject to the async render commit.
-    const durationSec = recorder.getDurationSec();
-    webSpeech.stop();
-
-    if (clipId) {
-      if (finalBlob) {
-        if (navigator?.storage?.estimate) {
-          try {
-            const est = await navigator.storage.estimate();
-            const available = (est.quota ?? 0) - (est.usage ?? 0);
-            if (available > 0 && finalBlob.size > available * 0.9) {
-              stageClip(clipId, {
-                status: 'failed',
-                errorMessage: 'Not enough device storage to save this recording.',
-              });
-              return;
-            }
-            if (available > 0 && finalBlob.size > available * 0.8) {
-              addNotification(
-                'warning',
-                'Device storage is low — this recording may not save completely.',
-              );
-            }
-          } catch {
-            /* Estimate unavailable — proceed with save. */
-          }
-        }
-        if (isSavingRef.current.has(clipId)) {
-          if (import.meta.env.DEV) {
-            console.warn(`[useCapturePhase] Skipping duplicate save for clip ${clipId}`);
-          }
-          return;
-        }
-        isSavingRef.current.add(clipId);
-        try {
-          await audioRepository.save(clipId, finalBlob);
-        } catch (e) {
-          dispatch({
-            type: 'error/set',
-            message: `Could not save audio: ${(e as Error).message}`,
-          });
-          stageClip(clipId, {
-            status: 'failed',
-            errorMessage: (e as Error).message,
-          });
-          return;
-        } finally {
-          isSavingRef.current.delete(clipId);
-        }
-        audioRepository.clearChunks(clipId).catch((e) => {
-          if (import.meta.env.DEV) {
-            console.warn('[useCapturePhase] clearChunks failed:', e);
-          }
-        });
-        stageClip(clipId, { status: 'ready', durationSec });
-      } else {
-        try {
-          await audioRepository.remove(clipId);
-        } catch {
-          /* ignore */
-        }
-        stage((clips) => clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })));
-      }
-    }
-
-    const webSpeechT1 = webSpeechEnabled && clipId ? webSpeech.accumulatedText.trim() : '';
-    const currentClipT1 = webSpeechT1 || whisperT1;
-
-    if (webSpeechEnabled && clipId && webSpeechT1) {
-      stageClip(clipId, { t1Transcript: webSpeechT1 });
-    }
-    webSpeech.reset();
-    live.reset();
-
-    const prevT1Texts = sortedClips
-      .filter((c) => c.id !== clipId)
-      .map((c) => c.t1Transcript?.trim())
-      .filter((t): t is string => Boolean(t));
-    const allT1Texts = [...prevT1Texts, ...(currentClipT1 ? [currentClipT1] : [])];
-    patchSession({
-      status: 'draft',
-      ...(allT1Texts.length > 0 ? { t1Transcript: allT1Texts.join('\n\n') } : {}),
-    });
-    return;
-  }
-
-  function reset() {
-    setSilencedMergedBlob(null);
-  }
-
-  function handleStopAndFinish() {
-    // Navigation is the caller's (useSessionMachine.stopAndFinish already
-    // dispatches view/setTab), so this only runs the pipeline.
-    void handleFinishedRecording().then(() => endCaptureRef.current());
-  }
 
   // ── Audio upload ─────────────────────────────────────────────────────────
   async function handleUploadAudio(file: File): Promise<string | null> {
@@ -440,43 +222,25 @@ export function useCapturePhase({
         type: 'capture/upload',
         status: { phase: 'saving', message: 'Saving audio…' },
       });
-      if (navigator?.storage?.estimate) {
-        try {
-          const est = await navigator.storage.estimate();
-          const available = (est.quota ?? 0) - (est.usage ?? 0);
-          if (available > 0 && blob.size > available * 0.9) {
-            patchClips((clips) =>
-              clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })),
-            );
-            dispatch({
-              type: 'capture/upload',
-              status: { phase: 'error', message: 'Not enough device storage to save this file.' },
-            });
-            return null;
-          }
-          if (available > 0 && blob.size > available * 0.8) {
-            addNotification(
-              'warning',
-              'Device storage is low — this file may not save completely.',
-            );
-          }
-        } catch {
-          /* estimate unavailable — proceed */
-        }
-      }
-      if (isSavingRef.current.has(clipId)) {
-        if (import.meta.env.DEV) {
-          console.warn(`[useCapturePhase] Skipping duplicate save for clip ${clipId}`);
-        }
+      const room = await checkStorageRoom(blob.size);
+      if (room === 'full') {
+        patchClips((clips) =>
+          clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })),
+        );
+        dispatch({
+          type: 'capture/upload',
+          status: { phase: 'error', message: 'Not enough device storage to save this file.' },
+        });
         return null;
       }
-      isSavingRef.current.add(clipId);
-      try {
-        await audioRepository.save(clipId, blob);
-      } finally {
-        isSavingRef.current.delete(clipId);
+      if (room === 'low') {
+        addNotification('warning', 'Device storage is low — this file may not save completely.');
       }
+      await audioRepository.save(clipId, blob);
       patchClip(clipId, { status: 'ready', durationSec });
+      // As recording does: new audio on a finalized session must be able to land.
+      patchSession({ status: 'draft' });
+      transcript.beginCapture();
 
       dispatch({
         type: 'capture/upload',
@@ -506,60 +270,9 @@ export function useCapturePhase({
     patchClips((clips) => clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })));
   }
 
-  // ── Capture end — run the pipeline, apply its result ─────────────────────
-  // Replays the clip mutations handleFinishedRecording just made (held in
-  // stagedClipsRef, since React may not have committed them yet), then resets
-  // the ref so a bare endCapture() from the upload flow never replays a stale
-  // record-stop patch.
-  async function endCapture() {
-    const clips = stagedClipsRef.current(sortedClips);
-    stagedClipsRef.current = (c) => c;
-
-    let result;
-    try {
-      result = await runCaptureEnd({
-        clips,
-        loadAudio: (clipId) => audioRepository.load(clipId),
-        silenceDetection: settings.audio.silenceDetection,
-      });
-    } catch (e) {
-      addNotification('error', `Could not combine clips for playback: ${(e as Error).message}`);
-      return;
-    }
-
-    if (result.droppedClips > 0) {
-      addNotification(
-        'warning',
-        `${result.droppedClips} clip${result.droppedClips === 1 ? '' : 's'} could not be loaded for playback.`,
-      );
-    }
-    if (result.trimFailures > 0 && import.meta.env.DEV) {
-      // Untrimmed audio still transcribes, so this is not user-facing — but a VAD
-      // regression used to be invisible here, showing up only as a slow T2.
-      console.warn(`[useCapturePhase] silence trim failed for ${result.trimFailures} clip(s)`);
-    }
-    // Setting the blob is what starts T2 (useBackgroundTranscription keys off it).
-    if (result.silenced) setSilencedMergedBlob(result.silenced);
-
-    if (result.baseline) {
-      // applyTierWrite guards the baseline (won't clobber a higher tier that
-      // already ran), freezes t1Transcript (the t1-only join, distinct from the
-      // merged compiled baseline) and clears editedTranscript.
-      const patch = applyTierWrite(session ?? {}, {
-        tier: 't1',
-        text: result.baseline,
-        freeze: result.t1,
-      });
-      if (patch) {
-        dispatch({ type: 'transcript/setBaseline', text: result.baseline });
-        patchSession(patch);
-      }
-    }
-  }
-
-  // Keep refs current so the auto-stop effect always invokes the latest closure.
-  handleFinishedRecordingRef.current = handleFinishedRecording;
-  endCaptureRef.current = endCapture;
+  // Always-current status so the (subscribe-once) event handler can guard on it.
+  const recorderStatusRef = useRef(recorder.status);
+  recorderStatusRef.current = recorder.status;
 
   // The single subscriber to the RecorderEvent stream. Every event is either
   // translated into a machine action (advisories the UI renders) or handled
@@ -592,21 +305,12 @@ export function useCapturePhase({
           } else if (e.reason === 'micDisconnected') {
             toast.warning('Microphone disconnected — recording stopped and audio saved.');
           }
-          // When the hard cap or idle auto-stop fires, the MediaRecorder stops
-          // itself internally — handleFinishedRecording is never called by user
-          // action, so the clip would stay 'pending' and never reach IDB.
-          if (e.reason !== 'manual') {
-            void handleFinishedRecordingRef.current().then(async () => {
-              await endCaptureRef.current();
-              // Manual stop is navigated by useSessionMachine.stopAndFinish; an
-              // auto-stop has no user action behind it, so it navigates here.
-              dispatch({ type: 'view/setTab', tab: 'review' });
-            });
-          }
+          // The recorder stopped itself, so no user action will save this take.
+          if (e.reason !== 'manual') take.autoStop();
           break;
       }
     });
-  }, [recorder.subscribeEvents, dispatch, settings.recordingLimits.maxMinutes]);
+  }, [recorder.subscribeEvents, dispatch, settings.recordingLimits.maxMinutes, take]);
 
   return {
     backgroundWarningDismissed,
@@ -614,14 +318,15 @@ export function useCapturePhase({
     backgrounded,
     whisperBubbles,
     uploadStatus,
-    handleStartRecording,
-    handleFinishedRecording,
-    handlePauseResume,
-    handleStopAndFinish,
-    handleUploadAudio,
+    handleStartRecording: take.start,
+    handleFinishedRecording: take.finish,
+    rotateClip: take.rotate,
+    handlePauseResume: () => void take.pauseResume(),
+    handleStopAndFinish: take.stop,
+    // Tracked like a finishing take: both still write the session.
+    handleUploadAudio: (file) => take.track(handleUploadAudio(file)),
     handleDeleteClip,
-    endCapture,
-    silencedMergedBlob,
-    reset,
+    endCapture: () => take.track(take.endCapture()),
+    finishing: pendingFinishes > 0,
   };
 }

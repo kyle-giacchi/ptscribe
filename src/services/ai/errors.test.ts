@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AiCallError, classifyResponse, classifyError, friendlyAiError } from './errors';
+import { retryFetch } from './client/retryFetch';
 
 function res(status: number): Response {
   return { status, ok: status >= 200 && status < 300 } as Response;
@@ -38,7 +39,8 @@ describe('classifyError — BYOK body code wins over status', () => {
   });
   it('falls back to status classification for unknown/missing codes', () => {
     expect(classifyError(undefined, res(429))).toBe('rate_limit');
-    expect(classifyError('UPSTREAM_FAILED', res(401))).toBe('auth');
+    expect(classifyError('NOT_A_CODE', res(401))).toBe('auth');
+    expect(classifyError('toString', res(401))).toBe('auth');
     expect(classifyError(undefined, res(500))).toBe('network');
   });
 });
@@ -59,6 +61,29 @@ describe('friendlyAiError', () => {
     expect(friendlyAiError(err('signin_required')).action).toBe('signin');
     expect(friendlyAiError(err('provider_limited')).action).toBe('wait');
   });
+  it('words payload_too_large for transcript vs audio', () => {
+    expect(friendlyAiError(err('payload_too_large')).title).toMatch(/Transcript/);
+    expect(friendlyAiError(err('payload_too_large', 'nova')).title).toMatch(/Recording/);
+  });
+  it('maps the new Worker codes', () => {
+    const r = new Response(null, { status: 502 });
+    expect(classifyError('PAYLOAD_TOO_LARGE', r)).toBe('payload_too_large');
+    expect(classifyError('OUTPUT_TRUNCATED', r)).toBe('output_truncated');
+    expect(classifyError('GENERATION_TIMEOUT', r)).toBe('timeout');
+  });
+  it('does not blame the connection for a silent recording', () => {
+    expect(classifyError('EMPTY_TEXT', res(502))).toBe('empty');
+    expect(friendlyAiError(err('empty', 'nova')).title).toMatch(/No speech/);
+  });
+  it('keeps the Worker code meaning after retries run out', async () => {
+    const body = JSON.stringify({ code: 'UPSTREAM_TIMEOUT', retryable: true });
+    await expect(
+      retryFetch(
+        { provider: 'nova', label: 'Nova', retryableStatuses: new Set([504]), delaysMs: [] },
+        async () => new Response(body, { status: 504 }),
+      ),
+    ).rejects.toMatchObject({ kind: 'timeout' });
+  });
   it('uses refresh action for auth errors', () => {
     expect(friendlyAiError(err('auth')).action).toBe('refresh');
   });
@@ -77,6 +102,8 @@ describe('friendlyAiError', () => {
         'key_rejected',
         'provider_limited',
         'signin_required',
+        'payload_too_large',
+        'output_truncated',
       ] as const
     ).forEach((kind) => {
       const f = friendlyAiError(err(kind));

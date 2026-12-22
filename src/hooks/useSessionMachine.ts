@@ -3,11 +3,14 @@ import { toast } from 'sonner';
 import { useNotes } from '@/contexts/NotesProvider';
 import { audioRepository } from '@/services/AudioRepository';
 import { noteMatchesInputs } from '@/services/note/staleness';
+import { NO_TRANSCRIPT } from '@/services/transcript/transcript';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { isDemoMode } from '@/lib/demoMode';
 import { isSettled } from '@/utils/clips';
 import { useActionGuard } from './useActionGuard';
+import { useSessionActivity } from './useSessionActivity';
 import { useCapturePhase } from './useCapturePhase';
+import { useTranscript, writeTranscript } from './useTranscript';
 import { useTranscriptSource } from './useTranscriptSource';
 import { useGeneratePhase } from './useGeneratePhase';
 import { useAutoRotateClip } from './useAutoRotateClip';
@@ -268,7 +271,22 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     ? state.transcript.edited
     : state.transcript.baseline;
 
+  const busy: 'transcribing' | 'generating' | null =
+    state.generate.phase === 'generating'
+      ? 'generating'
+      : state.transcribe.phase === 'transcribing'
+        ? 'transcribing'
+        : null;
+
   // ── Phase hooks (implementation) ─────────────────────────────────────────
+  const transcript = useTranscript({
+    session,
+    note,
+    document: state.transcript,
+    patchSession,
+    dispatch,
+  });
+
   const capturePhase = useCapturePhase({
     session,
     recorder,
@@ -277,6 +295,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     transcriptionProviderOverride: state.providerOverride,
     sortedClips,
     settings,
+    transcript,
     patchSession,
     patchClips,
     patchClip,
@@ -288,14 +307,22 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     captureRef.current = capturePhase;
   });
 
+  const isRecording = recorder.status === 'recording' || recorder.status === 'paused';
+  const activity = useSessionActivity({
+    mic: isRecording,
+    finishing: capturePhase.finishing,
+    ai: busy !== null,
+  });
+
   const transcriptSource = useTranscriptSource({
     session,
-    silencedMergedBlob: capturePhase.silencedMergedBlob,
+    transcript,
     settings,
     patchSession,
     dispatch,
     checkActionGuard,
     recordAction,
+    runSignal: activity.runSignal,
   });
 
   const generatePhase = useGeneratePhase({
@@ -309,15 +336,11 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     dispatch,
     checkActionGuard,
     recordAction,
+    runSignal: activity.runSignal,
   });
 
   // Mid-recording clip rotation restarts the recorder directly — no gate.
-  useAutoRotateClip(
-    recorder.status,
-    recorder.getDurationSec,
-    capturePhase.handleFinishedRecording,
-    capturePhase.handleStartRecording,
-  );
+  useAutoRotateClip(recorder.status, recorder.getDurationSec, capturePhase.rotateClip);
 
   // ── Derived values ───────────────────────────────────────────────────────
   const currentModifiers = session?.modifiers ?? EMPTY_MODIFIERS;
@@ -336,11 +359,18 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const noteIsStale = noteHasContent && !inputsUnchanged;
 
   // ── Generate / Finalize (feedback + overwrite + PHI + stale gates) ────────
+  const runGenerate = useCallback(
+    (...args: Parameters<typeof generatePhase.run>) => {
+      if (!activity.refuse('generate')) void generatePhase.run(...args);
+    },
+    [activity, generatePhase],
+  );
+
   // Last leg once mode + feedback are settled: PHI gate, then run.
   const proceedGenerate = useCallback(
     (mode: 'replace' | 'append', feedback?: string, cloudOverride?: CloudGenerationProvider) => {
       if (settings.session.phiConfirmDismissed) {
-        void generatePhase.run(mode, feedback, cloudOverride);
+        runGenerate(mode, feedback, cloudOverride);
       } else {
         dispatch({
           type: 'gate/open',
@@ -348,7 +378,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
         });
       }
     },
-    [settings.session.phiConfirmDismissed, generatePhase],
+    [settings.session.phiConfirmDismissed, runGenerate],
   );
 
   const generate = useCallback(
@@ -373,11 +403,14 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     // generatePhase.finalize blocks (with a toast) when required sections are
     // empty — only emit the outcome event when it actually finalized.
     const blocked = generatePhase.missingRequiredLabels.length > 0;
+    // Anything still writing the transcript or note would land on top of the
+    // compacted, signed copy.
+    if (activity.refuse('finalize')) return;
     generatePhase.finalize();
     if (!blocked && session && patient) {
       emitEvent({ type: 'note/finalized', sessionId: session.id, patientId: patient.id });
     }
-  }, [generatePhase, session, patient, emitEvent]);
+  }, [generatePhase, session, patient, emitEvent, activity]);
 
   const finalize = useCallback(() => {
     if (noteIsStale) {
@@ -448,34 +481,35 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
 
   // ── Reset session (reset-confirm gate) ───────────────────────────────────
   const requestReset = useCallback(() => {
-    if (recorder.status === 'recording' || recorder.status === 'paused') {
-      toast.error('Stop recording before resetting the session.');
-      return;
-    }
+    if (activity.refuse('reset')) return;
     dispatch({ type: 'gate/open', gate: { kind: 'reset-confirm' } });
-  }, [recorder.status]);
+  }, [activity]);
 
   const doResetSession = useCallback(async () => {
     const current = sessionRef.current;
-    if (!current) return;
+    // Re-checked here: an auto-stop can start a finish while the confirm is open.
+    if (!current || captureRef.current.finishing) return;
+    // Before any await: a late AI result must not refill the wiped session.
+    activity.endRuns();
     await Promise.allSettled(current.clips.map((c) => audioRepository.remove(c.id)));
     if (current.noteId) removeNote(current.noteId);
-    patchSession({
-      status: 'draft',
-      clips: [],
-      transcript: undefined,
-      t1Transcript: undefined,
-      t2Transcript: undefined,
-      t3Transcript: undefined,
-      editedTranscript: undefined,
-      activeTranscriptTier: undefined,
-      noteId: undefined,
-      durationMin: undefined,
-    });
-    captureRef.current.reset();
+    writeTranscript(
+      {
+        ...NO_TRANSCRIPT,
+        status: 'draft',
+        clips: [],
+        noteId: undefined,
+        durationMin: undefined,
+        // Otherwise the next capture's live text counts as signed text.
+        finalizedAt: undefined,
+      },
+      patchSession,
+      dispatch,
+    );
+    transcript.reset();
     dispatch({ type: 'machine/reset' });
     emitEvent({ type: 'session/reset', sessionId: current.id });
-  }, [removeNote, patchSession, emitEvent]);
+  }, [removeNote, patchSession, transcript, emitEvent, activity]);
 
   // ── Gate resolution ──────────────────────────────────────────────────────
   const resolveGate = useCallback(
@@ -495,7 +529,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       if (gate.kind === 'phi-confirm' && resolution.kind === 'phi-confirm') {
         if (resolution.outcome === 'confirm') {
           if (resolution.dontShowAgain) persistPhiConfirmDismissed();
-          void generatePhase.run(gate.intent.mode, gate.intent.feedback, gate.intent.cloudOverride);
+          runGenerate(gate.intent.mode, gate.intent.feedback, gate.intent.cloudOverride);
         }
       } else if (resolution.kind === 'stale-finalize') {
         // A stale note by definition has content and diverged inputs — regenerate
@@ -525,7 +559,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     },
     [
       persistPhiConfirmDismissed,
-      generatePhase,
+      runGenerate,
       proceedGenerate,
       beginRecording,
       doFinalize,
@@ -586,33 +620,6 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   }, []);
 
   // ── Transcript document actions ──────────────────────────────────────────
-  const editTranscript = useCallback(
-    (text: string) => dispatch({ type: 'transcript/setEdited', text }),
-    [],
-  );
-
-  const commitTranscriptEdits = useCallback(() => {
-    const edited = stateRef.current.transcript.edited;
-    if (edited.trim()) {
-      patchSession({ editedTranscript: edited, activeTranscriptTier: 'edited' });
-    } else if (sessionRef.current?.editedTranscript) {
-      patchSession({ editedTranscript: undefined });
-    }
-  }, [patchSession]);
-
-  const revertEdits = useCallback(() => {
-    dispatch({ type: 'transcript/setEdited', text: '' });
-    patchSession({ editedTranscript: undefined });
-  }, [patchSession]);
-
-  const applyScrub = useCallback(
-    (scrubbed: string) => {
-      dispatch({ type: 'transcript/setEdited', text: scrubbed });
-      patchSession({ editedTranscript: scrubbed, activeTranscriptTier: 'edited' });
-    },
-    [patchSession],
-  );
-
   const logScrubFailure = useCallback(
     (model: string, detail: string) => {
       patchSession({
@@ -665,10 +672,10 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       dismissBackgroundWarning: () => capturePhase.setBackgroundWarningDismissed(true),
       dispatchAdvisory: (advisory) => dispatch({ type: 'capture/advisory', advisory }),
       setTab,
-      editTranscript,
-      commitTranscriptEdits,
-      revertEdits,
-      applyScrub,
+      editTranscript: transcript.edit,
+      commitTranscriptEdits: transcript.commitEdits,
+      revertEdits: () => transcript.replaceEdits(''),
+      applyScrub: transcript.replaceEdits,
       logScrubFailure,
       improveWithAI: () => transcriptSource.runT3(),
       revertToLocal: transcriptSource.revertToLocal,
@@ -695,10 +702,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       dismissUploadProcessing,
       skipRecording,
       setTab,
-      editTranscript,
-      commitTranscriptEdits,
-      revertEdits,
-      applyScrub,
+      transcript,
       logScrubFailure,
       transcriptSource,
       copyTranscript,
@@ -713,12 +717,8 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     ],
   );
 
-  const busy: 'transcribing' | 'generating' | null =
-    state.generate.phase === 'generating'
-      ? 'generating'
-      : state.transcribe.phase === 'transcribing'
-        ? 'transcribing'
-        : null;
+  // Finalize compaction drops t3Transcript; the tier still records the cloud pass.
+  const hasCloudResult = !!session?.t3Transcript || session?.activeTranscriptTier === 't3';
 
   const selectors = useMemo<SessionMachineSelectors>(
     () => ({
@@ -733,14 +733,14 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
         generateUsed < MAX_GENERATES_PER_SESSION,
       isTranscriptLocked:
         sortedClips.length === 0 && !effectiveTranscript.trim() && !state.view.recordingSkipped,
-      isRecording: recorder.status === 'recording' || recorder.status === 'paused',
+      isRecording,
       showBackgroundWarning: capturePhase.backgrounded && !capturePhase.backgroundWarningDismissed,
       missingRequiredLabels: generatePhase.missingRequiredLabels,
       sortedClips,
       totalDurationSec: sortedClips.reduce((sum, c) => sum + (c.durationSec ?? 0), 0),
       hasT2Transcript: !!session?.t2Transcript,
-      hasT3Transcript: !!session?.t3Transcript,
-      canImproveWithAI: !session?.t3Transcript,
+      hasT3Transcript: hasCloudResult,
+      canImproveWithAI: !hasCloudResult,
       cloudDisabledReason: isDemoMode()
         ? 'Cloud transcription is disabled in demo mode.'
         : transcribeUsed >= MAX_TRANSCRIBES_PER_SESSION
@@ -762,13 +762,13 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       generateUsed,
       transcribeUsed,
       sortedClips,
-      recorder.status,
+      isRecording,
       capturePhase.backgrounded,
       capturePhase.backgroundWarningDismissed,
       generatePhase.missingRequiredLabels,
       note,
       session?.t2Transcript,
-      session?.t3Transcript,
+      hasCloudResult,
       currentModifiers,
     ],
   );
