@@ -10,7 +10,6 @@ import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { useNotifications } from '@/contexts/NotificationsProvider';
 import { audioRepository } from '@/services/AudioRepository';
-import { applyTierWrite } from '@/services/transcript/promoteTier';
 import { runCaptureEnd } from '@/services/capture/runCaptureEnd';
 import {
   transcribeLocally,
@@ -26,6 +25,7 @@ import type { AdvisoryAction } from './sessionMachine/recordingAdvisories';
 import type { SessionMachineAction, UploadStatus } from './sessionMachine/types';
 import type { UseRecorder } from './useRecorder';
 import type { UseWebSpeechTranscript } from './useLiveTranscript';
+import type { TranscriptOwner } from './useTranscript';
 import type { Session, SessionClip, Settings } from '@/types';
 
 interface UseCapturePhaseParams {
@@ -36,6 +36,7 @@ interface UseCapturePhaseParams {
   transcriptionProviderOverride?: 'webspeech' | 'none' | null;
   sortedClips: SessionClip[];
   settings: Settings;
+  transcript: Pick<TranscriptOwner, 'beginCapture' | 'captured'>;
   patchSession: (patch: Partial<Session>) => void;
   patchClips: (mapper: (clips: SessionClip[]) => SessionClip[]) => void;
   patchClip: (clipId: string, patch: Partial<SessionClip>) => void;
@@ -67,12 +68,8 @@ interface CapturePhaseResult {
   handleDeleteClip: (clipId: string) => Promise<void>;
   /** Runs the Capture-end pipeline and applies its result. Never navigates. */
   endCapture: () => Promise<void>;
-  silencedMergedBlob: Blob | null;
-  /** Text whose audio is gone, so a re-transcription must keep it. '' when all audio loaded. */
-  keptTranscript: string;
   /** A stopped take is still being saved or compiled into the transcript. */
   finishing: boolean;
-  reset: () => void;
 }
 
 export function useCapturePhase({
@@ -83,6 +80,7 @@ export function useCapturePhase({
   transcriptionProviderOverride,
   sortedClips,
   settings,
+  transcript,
   patchSession,
   patchClips,
   patchClip,
@@ -94,8 +92,6 @@ export function useCapturePhase({
   const [backgroundWarningDismissed, setBackgroundWarningDismissed] = useState(false);
   const [backgrounded, setBackgrounded] = useState(false);
   const [whisperBubbles, setWhisperBubbles] = useState<string[]>([]);
-  const [silencedMergedBlob, setSilencedMergedBlob] = useState<Blob | null>(null);
-  const [keptTranscript, setKeptTranscript] = useState('');
 
   // Always-current ref so the live-transcript callback reads the latest duration.
   // Read from the recorder's live-duration store (updated every tick) rather than
@@ -210,7 +206,7 @@ export function useCapturePhase({
       return;
     }
     rotatedSecRef.current = 0;
-    await startClip();
+    if (await startClip()) transcript.beginCapture();
   }
 
   /** Opens a new clip and starts the mic on it. False = the mic did not start. */
@@ -434,11 +430,6 @@ export function useCapturePhase({
     return;
   }
 
-  function reset() {
-    setSilencedMergedBlob(null);
-    setKeptTranscript('');
-  }
-
   function handleStopAndFinish() {
     if (rotatingRef.current) {
       stopRequestedRef.current = true;
@@ -536,6 +527,9 @@ export function useCapturePhase({
       }
       await audioRepository.save(clipId, blob);
       patchClip(clipId, { status: 'ready', durationSec });
+      // As recording does: new audio on a finalized session must be able to land.
+      patchSession({ status: 'draft' });
+      transcript.beginCapture();
 
       dispatch({
         type: 'capture/upload',
@@ -597,31 +591,7 @@ export function useCapturePhase({
       // regression used to be invisible here, showing up only as a slow T2.
       console.warn(`[useCapturePhase] silence trim failed for ${result.trimFailures} clip(s)`);
     }
-    // Audio already purged can't be transcribed again: its text must outlive T2/T3.
-    // The first capture wins, so a further take in this visit isn't doubled.
-    // shortcut: after a reload, text of a still-loadable clip can repeat; split text per clip if it matters.
-    setKeptTranscript((kept) =>
-      result.droppedClips === 0
-        ? ''
-        : kept || session?.editedTranscript?.trim() || session?.transcript?.trim() || '',
-    );
-    // Setting the blob is what starts T2 (useBackgroundTranscription keys off it).
-    if (result.silenced) setSilencedMergedBlob(result.silenced);
-
-    if (result.baseline) {
-      // applyTierWrite guards the baseline (won't clobber a higher tier that
-      // already ran), freezes t1Transcript (the t1-only join, distinct from the
-      // merged compiled baseline) and clears editedTranscript.
-      const patch = applyTierWrite(session ?? {}, {
-        tier: 't1',
-        text: result.baseline,
-        freeze: result.t1,
-      });
-      if (patch) {
-        dispatch({ type: 'transcript/setBaseline', text: result.baseline });
-        patchSession(patch);
-      }
-    }
+    transcript.captured(result);
   }
 
   // Keep refs current so the auto-stop effect always invokes the latest closure.
@@ -691,9 +661,6 @@ export function useCapturePhase({
     handleUploadAudio,
     handleDeleteClip,
     endCapture,
-    silencedMergedBlob,
-    keptTranscript,
     finishing: pendingFinishes > 0,
-    reset,
   };
 }

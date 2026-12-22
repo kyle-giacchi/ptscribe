@@ -10,7 +10,7 @@ interface CaptureEndInput {
   silenceDetection: Settings['audio']['silenceDetection'];
 }
 
-interface CaptureEndResult {
+export interface CaptureEndResult {
   /** Silence-trimmed, merged session audio. `null` when no clip audio loaded. */
   silenced: Blob | null;
   /** Mergeable clips whose audio could not be read back from the repository. */
@@ -28,8 +28,8 @@ interface CaptureEndResult {
  * silence-remove → compile the transcript baseline.
  *
  * Pure by construction — audio comes in through `loadAudio`, nothing is
- * persisted, nothing is navigated. Callers own promoteTier, persistence and
- * the tab switch, so this runs with fake blobs in a test.
+ * persisted, nothing is navigated. Callers own the transcript write
+ * (useTranscript), persistence and the tab switch, so this runs with fake blobs in a test.
  */
 export async function runCaptureEnd({
   clips,

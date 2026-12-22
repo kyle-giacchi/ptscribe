@@ -9,8 +9,8 @@ export type PIISpan = {
 };
 
 /**
- * Replace each span with `[ENTITY_GROUP]`. Overlapping spans are dropped,
- * keeping whichever starts first (then whichever is longer on a tie).
+ * Replace each span with `[ENTITY_GROUP]`. Overlapping spans become one, labelled
+ * by whichever starts first (then the longer on a tie), so no tail is left exposed.
  */
 export function applySpans(
   text: string,
@@ -23,8 +23,10 @@ export function applySpans(
   let lastEnd = 0;
   for (const span of sorted) {
     if (span.start >= lastEnd) {
-      deduped.push(span);
+      deduped.push({ ...span });
       lastEnd = span.end;
+    } else if (span.end > lastEnd) {
+      deduped[deduped.length - 1].end = lastEnd = span.end;
     }
   }
 

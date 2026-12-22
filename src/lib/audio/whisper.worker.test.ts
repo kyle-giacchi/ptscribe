@@ -4,13 +4,8 @@ const pipelineMock = vi.fn();
 
 vi.mock('@huggingface/transformers', () => ({
   pipeline: (...args: unknown[]) => pipelineMock(...args),
-  env: {
-    remoteHost: '',
-    useBrowserCache: false,
-    allowLocalModels: false,
-    backends: { onnx: { wasm: {} } },
-  },
 }));
+vi.mock('./transformersEnv', () => ({ loadOrtRuntime: async () => {} }));
 
 const gpuWith = (adapter: object | null) => ({ requestAdapter: async () => adapter });
 

@@ -51,6 +51,8 @@ export function createAuth(env: Env, ctx: ExecutionContext) {
       passkey({
         rpID,
         rpName: 'PTScribe',
+        // The column is `credentialId`; better-auth's schema check is case-sensitive.
+        schema: { passkey: { fields: { credentialID: 'credentialId' } } },
         origin: baseURL,
         // Discoverable (resident) credentials are non-negotiable here: Login.tsx
         // signs in with no email typed, so the authenticator must be able to

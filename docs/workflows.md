@@ -204,9 +204,9 @@ finishRecording
 
 Pausing leaves both statuses alone. `rotateClip` splits a long recording into another clip without stopping the visit.
 
-**Upload** (`handleUploadAudio`): refuse files over 25 MB (`MAX_AUDIO_BYTES`), append a `pending` clip, probe the duration, save the Blob, mark it `ready`. From there it is identical to a recorded clip.
+**Upload** (`handleUploadAudio`): refuse files over 25 MB (`MAX_AUDIO_BYTES`), append a `pending` clip, probe the duration, save the Blob, mark it `ready`, set `session.status = 'draft'`. From there it is identical to a recorded clip.
 
-**End of Capture:** `buildMergedAudioForReview` silence-trims each clip and merges them into `silencedMergedBlob`, which starts [T2](transcription.md#t2--local-whisper-auto-pass-usebackgroundtranscription). The clinician sees `UploadProcessingView` until T2 finishes and only then reaches Curate (the contract is in [CONTEXT.md §Capture phase](../CONTEXT.md#capture-phase)). If T2 fails the screen offers Retry or Go to Notes. **Not built:** the richer failure dialog with a cloud option described in CONTEXT.md §T2 failure handling.
+**End of Capture:** `runCaptureEnd` silence-trims each clip and merges them, which starts [T2](transcription.md#t2--local-whisper-auto-pass-usebackgroundtranscription). The clinician sees `UploadProcessingView` until T2 finishes and only then reaches Curate (the contract is in [CONTEXT.md §Capture phase](../CONTEXT.md#capture-phase)). If T2 fails the screen offers Retry or Go to Notes. **Not built:** the richer failure dialog with a cloud option described in CONTEXT.md §T2 failure handling.
 
 ### Auto-stop
 
@@ -256,7 +256,7 @@ finalize()
                   ← effective transcript only; tiers, editedTranscript and clip copies dropped
 ```
 
-Finalize is refused while recording, transcribing, or generating. Adding a recording or running "Improve with AI" on a finalized session applies the same restore as Re-open first. Sessions finalized before compaction existed are left as they were.
+Finalize is refused while recording, transcribing, or generating. Adding audio or running "Improve with AI" on a finalized session applies the same restore as Re-open when the new text lands. Sessions finalized before compaction existed are left as they were.
 
 ```
 unfinalize()

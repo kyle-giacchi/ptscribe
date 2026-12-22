@@ -3,12 +3,13 @@ import { toast } from 'sonner';
 import { useNotes } from '@/contexts/NotesProvider';
 import { audioRepository } from '@/services/AudioRepository';
 import { noteMatchesInputs } from '@/services/note/staleness';
-import { thawNote, thawSession } from '@/services/note/compaction';
+import { NO_TRANSCRIPT } from '@/services/transcript/transcript';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { isDemoMode } from '@/lib/demoMode';
 import { isSettled } from '@/utils/clips';
 import { useActionGuard } from './useActionGuard';
 import { useCapturePhase } from './useCapturePhase';
+import { useTranscript, writeTranscript } from './useTranscript';
 import { useTranscriptSource } from './useTranscriptSource';
 import { useGeneratePhase } from './useGeneratePhase';
 import { useAutoRotateClip } from './useAutoRotateClip';
@@ -249,7 +250,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
 
   // ── Shared guard + internal seams ────────────────────────────────────────
   const { checkActionGuard, recordAction } = useActionGuard();
-  const { removeNote, updateNote } = useNotes();
+  const { removeNote } = useNotes();
   const { exhausted: whisperExhausted } = useWhisperLoading();
 
   // Effective Web Speech state — the whisper gate's override wins over settings.
@@ -277,6 +278,14 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
         : null;
 
   // ── Phase hooks (implementation) ─────────────────────────────────────────
+  const transcript = useTranscript({
+    session,
+    note,
+    document: state.transcript,
+    patchSession,
+    dispatch,
+  });
+
   const capturePhase = useCapturePhase({
     session,
     recorder,
@@ -285,6 +294,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     transcriptionProviderOverride: state.providerOverride,
     sortedClips,
     settings,
+    transcript,
     patchSession,
     patchClips,
     patchClip,
@@ -298,8 +308,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
 
   const transcriptSource = useTranscriptSource({
     session,
-    silencedMergedBlob: capturePhase.silencedMergedBlob,
-    keptTranscript: capturePhase.keptTranscript,
+    transcript,
     settings,
     patchSession,
     dispatch,
@@ -399,24 +408,10 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       return;
     }
     generatePhase.finalize();
-    // Keep the in-memory document in step with the compacted Session.
-    if (!blocked && effectiveTranscript.trim()) {
-      dispatch({ type: 'transcript/setBaseline', text: effectiveTranscript });
-      dispatch({ type: 'transcript/setEdited', text: '' });
-    }
     if (!blocked && session && patient) {
       emitEvent({ type: 'note/finalized', sessionId: session.id, patientId: patient.id });
     }
-  }, [
-    generatePhase,
-    session,
-    patient,
-    emitEvent,
-    busy,
-    recorder.status,
-    refuseWhileFinishing,
-    effectiveTranscript,
-  ]);
+  }, [generatePhase, session, patient, emitEvent, busy, recorder.status, refuseWhileFinishing]);
 
   const finalize = useCallback(() => {
     if (noteIsStale) {
@@ -426,21 +421,8 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     doFinalize();
   }, [noteIsStale, doFinalize]);
 
-  // Recording, upload, and Improve can rewrite the transcript without a
-  // Re-open, so protect the single kept copy first.
-  const thawIfFinalized = useCallback(() => {
-    if (session?.finalizedAt === undefined) return;
-    patchSession(thawSession(session));
-    if (note) updateNote(note.id, thawNote(note, session.transcript));
-  }, [session, note, patchSession, updateNote]);
-  const thawRef = useRef(thawIfFinalized);
-  useEffect(() => {
-    thawRef.current = thawIfFinalized;
-  });
-
   // ── Recording (record-warn gate, then whisper gate) ──────────────────────
   const beginRecording = useCallback(() => {
-    thawRef.current();
     const provider = state.providerOverride ?? settings.ai.transcription.provider;
     if (provider === 'local' && whisperExhausted) {
       dispatch({ type: 'gate/open', gate: { kind: 'whisper-unavailable' } });
@@ -514,22 +496,23 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     if (!current || captureRef.current.finishing) return;
     await Promise.allSettled(current.clips.map((c) => audioRepository.remove(c.id)));
     if (current.noteId) removeNote(current.noteId);
-    patchSession({
-      status: 'draft',
-      clips: [],
-      transcript: undefined,
-      t1Transcript: undefined,
-      t2Transcript: undefined,
-      t3Transcript: undefined,
-      editedTranscript: undefined,
-      activeTranscriptTier: undefined,
-      noteId: undefined,
-      durationMin: undefined,
-    });
-    captureRef.current.reset();
+    writeTranscript(
+      {
+        ...NO_TRANSCRIPT,
+        status: 'draft',
+        clips: [],
+        noteId: undefined,
+        durationMin: undefined,
+        // Otherwise the next capture's live text counts as signed text.
+        finalizedAt: undefined,
+      },
+      patchSession,
+      dispatch,
+    );
+    transcript.reset();
     dispatch({ type: 'machine/reset' });
     emitEvent({ type: 'session/reset', sessionId: current.id });
-  }, [removeNote, patchSession, emitEvent]);
+  }, [removeNote, patchSession, transcript, emitEvent]);
 
   // ── Gate resolution ──────────────────────────────────────────────────────
   const resolveGate = useCallback(
@@ -594,7 +577,6 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const t2Phase = transcriptSource.backgroundT2.phase;
 
   const uploadAudio = useCallback(async (file: File) => {
-    thawRef.current();
     dispatch({ type: 'uploadFlow/begin' });
     dispatch({ type: 'view/setTab', tab: 'record' });
     const clipId = await captureRef.current.handleUploadAudio(file);
@@ -641,33 +623,6 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   }, []);
 
   // ── Transcript document actions ──────────────────────────────────────────
-  const editTranscript = useCallback(
-    (text: string) => dispatch({ type: 'transcript/setEdited', text }),
-    [],
-  );
-
-  const commitTranscriptEdits = useCallback(() => {
-    const edited = stateRef.current.transcript.edited;
-    if (edited.trim()) {
-      patchSession({ editedTranscript: edited, activeTranscriptTier: 'edited' });
-    } else if (sessionRef.current?.editedTranscript) {
-      patchSession({ editedTranscript: undefined });
-    }
-  }, [patchSession]);
-
-  const revertEdits = useCallback(() => {
-    dispatch({ type: 'transcript/setEdited', text: '' });
-    patchSession({ editedTranscript: undefined });
-  }, [patchSession]);
-
-  const applyScrub = useCallback(
-    (scrubbed: string) => {
-      dispatch({ type: 'transcript/setEdited', text: scrubbed });
-      patchSession({ editedTranscript: scrubbed, activeTranscriptTier: 'edited' });
-    },
-    [patchSession],
-  );
-
   const logScrubFailure = useCallback(
     (model: string, detail: string) => {
       patchSession({
@@ -720,15 +675,12 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       dismissBackgroundWarning: () => capturePhase.setBackgroundWarningDismissed(true),
       dispatchAdvisory: (advisory) => dispatch({ type: 'capture/advisory', advisory }),
       setTab,
-      editTranscript,
-      commitTranscriptEdits,
-      revertEdits,
-      applyScrub,
+      editTranscript: transcript.edit,
+      commitTranscriptEdits: transcript.commitEdits,
+      revertEdits: () => transcript.replaceEdits(''),
+      applyScrub: transcript.replaceEdits,
       logScrubFailure,
-      improveWithAI: () => {
-        thawIfFinalized();
-        return transcriptSource.runT3();
-      },
+      improveWithAI: () => transcriptSource.runT3(),
       revertToLocal: transcriptSource.revertToLocal,
       clearTranscribeAiError: transcriptSource.clearTranscribeAiError,
       copyTranscript,
@@ -753,13 +705,9 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       dismissUploadProcessing,
       skipRecording,
       setTab,
-      editTranscript,
-      commitTranscriptEdits,
-      revertEdits,
-      applyScrub,
+      transcript,
       logScrubFailure,
       transcriptSource,
-      thawIfFinalized,
       copyTranscript,
       generate,
       finalize,

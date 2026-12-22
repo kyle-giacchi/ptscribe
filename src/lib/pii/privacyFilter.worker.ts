@@ -1,130 +1,7 @@
-import { pipeline, env } from '@huggingface/transformers';
+import { pipeline } from '@huggingface/transformers';
+import { loadOrtRuntime } from '@/lib/audio/transformersEnv';
+import { chunkText, tokensToSpans, type NerToken } from './nerSpans';
 import { applySpans, type PIISpan } from './scrubSpans';
-
-// ── Model source routing ─────────────────────────────────────────────────────
-// Mirrors whisper.worker.ts: R2 (via /api/model/*) is primary; HuggingFace is
-// the fallback when R2 is unseeded or unreachable (e.g. local dev without wrangler).
-// Xenova/bert-base-NER has ONNX exports on HuggingFace, so dev always works.
-
-const HF_HOST = 'https://huggingface.co';
-const MODEL_HOST = `${self.location.origin}/api/model`;
-
-env.remoteHost = MODEL_HOST;
-env.useBrowserCache = false; // IDB interceptor owns all caching
-env.allowLocalModels = false;
-
-// Pin onnxruntime's WASM artifacts to our own origin. transformers.js otherwise
-// defaults `wasmPaths` to https://cdn.jsdelivr.net/... (see its backends/onnx.js),
-// which the CSP's `script-src 'self'` blocks in production — and which would be
-// an extra cross-origin surface under COEP. The
-// asyncify artifact pair is copied into the build by vite.config.ts from
-// transformers' own nested onnxruntime-web, so the glue .mjs and the .wasm match
-// the version transformers was built against.
-env.backends.onnx.wasm!.wasmPaths = '/';
-
-// ── IDB model cache ──────────────────────────────────────────────────────────
-
-const IDB_NAME = 'ptscribe-model-cache';
-const IDB_STORE = 'files';
-
-type CacheEntry = { buffer: ArrayBuffer; contentType: string };
-
-let _db: IDBDatabase | null = null;
-
-async function openModelCacheDB(): Promise<IDBDatabase> {
-  if (_db) return _db;
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
-    req.onsuccess = () => {
-      _db = req.result;
-      resolve(req.result);
-    };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function cacheGet(key: string): Promise<CacheEntry | null> {
-  try {
-    const db = await openModelCacheDB();
-    const entry = await new Promise<CacheEntry | null>((resolve) => {
-      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => resolve((req.result as CacheEntry) ?? null);
-      req.onerror = () => resolve(null);
-    });
-    if (!entry) return null;
-    // Reject poisoned entries: HTML SPA-fallback bodies, or buffers too small
-    // to be the file they claim (heuristic: anything > 1 KB is plausibly real;
-    // tokenizer.json and onnx files are all >> 1 KB).
-    if (entry.contentType.startsWith('text/html')) return null;
-    if (entry.buffer.byteLength < 1024 && !key.endsWith('.json')) return null;
-    return entry;
-  } catch {
-    return null;
-  }
-}
-
-async function cachePut(key: string, entry: CacheEntry): Promise<void> {
-  try {
-    const db = await openModelCacheDB();
-    await new Promise<void>((resolve) => {
-      const req = db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(entry, key);
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve();
-    });
-  } catch {
-    // best-effort
-  }
-}
-
-// ── Fetch interceptor (dev + production) ────────────────────────────────────
-
-{
-  const _originalFetch = globalThis.fetch.bind(globalThis);
-
-  (globalThis as typeof globalThis).fetch = async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ): Promise<Response> => {
-    const url =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.href
-          : (input as Request).url;
-
-    if (!url.startsWith(MODEL_HOST)) {
-      return _originalFetch(input, init);
-    }
-
-    const cached = await cacheGet(url);
-    if (cached) {
-      return new Response(cached.buffer, {
-        status: 200,
-        headers: { 'Content-Type': cached.contentType },
-      });
-    }
-
-    let response = await _originalFetch(input, init);
-
-    // If R2 fails (unseeded or wrangler not running), fall back to HuggingFace.
-    if (!response.ok) {
-      const hfPath = url.slice(MODEL_HOST.length + 1);
-      response = await _originalFetch(`${HF_HOST}/${hfPath}`, init);
-    }
-
-    if (response.ok) {
-      const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
-      const buffer = await response.arrayBuffer();
-      cachePut(url, { buffer, contentType });
-      return new Response(buffer, {
-        status: 200,
-        headers: { 'Content-Type': contentType },
-      });
-    }
-    return response;
-  };
-}
 
 // ── Worker message types ─────────────────────────────────────────────────────
 
@@ -139,12 +16,12 @@ type OutMsg =
 
 const post = (msg: OutMsg) => (self as unknown as Worker).postMessage(msg);
 
-type Entity = {
-  entity_group: string;
-  score: number;
-  word: string;
-  start: number;
-  end: number;
+// BERT's limit. Also used for openai/privacy-filter, which accepts more, to bound memory.
+const MAX_TOKENS = 512;
+
+type NerPipeline = {
+  (text: string, opts: object): Promise<NerToken[]>;
+  tokenizer: { encode(text: string): number[] };
 };
 
 let currentPipeline: Awaited<ReturnType<typeof pipeline>> | null = null;
@@ -179,6 +56,7 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
       currentPipeline = null;
       currentModel = '';
       currentDtype = '';
+      await loadOrtRuntime();
       currentPipeline = await withTimeout(
         pipeline('token-classification', model, {
           device: 'wasm',
@@ -197,17 +75,19 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
         'Privacy model load timed out — check network and try again',
       );
       currentModel = model;
+      currentDtype = dtype;
     }
 
-    const raw = await (
-      currentPipeline as unknown as (text: string, opts: object) => Promise<Entity[]>
-    )(msg.text, { aggregation_strategy: 'simple' });
-
-    const spans: PIISpan[] = raw.map((e) => ({
-      entity_group: e.entity_group,
-      start: e.start,
-      end: e.end,
-    }));
+    const ner = currentPipeline as unknown as NerPipeline;
+    const fits = (chunk: string) => ner.tokenizer.encode(chunk).length <= MAX_TOKENS;
+    const spans: PIISpan[] = [];
+    for (const { text, offset } of chunkText(msg.text, fits)) {
+      if (!text.trim()) continue;
+      const tokens = await ner(text, { ignore_labels: [] });
+      for (const s of tokensToSpans(text, tokens)) {
+        spans.push({ ...s, start: s.start + offset, end: s.end + offset });
+      }
+    }
     const { scrubbed, entityCount } = applySpans(msg.text, spans);
     post({ id, type: 'result', scrubbed, entityCount, spans });
   } catch (err) {

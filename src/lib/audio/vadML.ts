@@ -1,4 +1,7 @@
 import { NonRealTimeVAD } from '@ricky0123/vad-web';
+import sileroUrl from '@ricky0123/vad-web/dist/silero_vad_legacy.onnx?url';
+import ortGlueUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
+import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { findSpeechRanges, type SpeechRange, type VadOptions } from './vad';
 
 const SENSITIVITY_THRESHOLDS = {
@@ -29,11 +32,11 @@ async function getOrCreateVad(
   const promise = NonRealTimeVAD.new({
     ...SENSITIVITY_THRESHOLDS[sensitivity],
     redemptionMs,
-    modelURL: '/silero_vad_legacy.onnx',
+    modelURL: sileroUrl,
     ortConfig: (ort) => {
       // Non-threaded execution — no COOP/COEP headers required.
       ort.env.wasm.numThreads = 1;
-      ort.env.wasm.wasmPaths = '/';
+      ort.env.wasm.wasmPaths = { mjs: ortGlueUrl, wasm: ortWasmUrl };
     },
   });
   vadCache.set(key, promise);

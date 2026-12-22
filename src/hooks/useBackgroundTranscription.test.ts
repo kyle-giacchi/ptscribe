@@ -4,6 +4,7 @@ import {
   useBackgroundTranscription,
   transcribeWithLocalWhisper,
 } from './useBackgroundTranscription';
+import type { CapturedAudio } from '@/services/transcript/transcript';
 import type { Session } from '@/types';
 
 // ── Module mocks ──────────────────────────────────────────────────────────────
@@ -55,6 +56,10 @@ function makeSilencedBlob() {
   return new Blob([new Uint8Array(100)], { type: 'audio/webm' });
 }
 
+function makeAudio() {
+  return { blob: makeSilencedBlob(), kept: '' };
+}
+
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
@@ -76,8 +81,8 @@ describe('useBackgroundTranscription — guard conditions', () => {
       useBackgroundTranscription({
         session: undefined,
         patchSession,
-        setTranscript: vi.fn(),
-        silencedMergedBlob: makeSilencedBlob(),
+        land: vi.fn(),
+        audio: makeAudio(),
       }),
     );
 
@@ -88,15 +93,15 @@ describe('useBackgroundTranscription — guard conditions', () => {
     expect(mockBlobToFloat32).not.toHaveBeenCalled();
   });
 
-  it('does nothing when silencedMergedBlob is null', async () => {
+  it('does nothing when audio is null', async () => {
     const patchSession = vi.fn();
 
     renderHook(() =>
       useBackgroundTranscription({
         session: makeSession(),
         patchSession,
-        setTranscript: vi.fn(),
-        silencedMergedBlob: null,
+        land: vi.fn(),
+        audio: null,
       }),
     );
 
@@ -108,71 +113,17 @@ describe('useBackgroundTranscription — guard conditions', () => {
 });
 
 describe('useBackgroundTranscription — T2 success path', () => {
-  it('calls Whisper and patches session with t2Transcript', async () => {
-    const patchSession = vi.fn();
-    const setTranscript = vi.fn();
+  it('reports the Whisper text as T2, with the audio it covers', async () => {
+    const land = vi.fn();
+    const audio = makeAudio();
 
     renderHook(() =>
-      useBackgroundTranscription({
-        session: makeSession(),
-        patchSession,
-        setTranscript,
-        silencedMergedBlob: makeSilencedBlob(),
-      }),
+      useBackgroundTranscription({ session: makeSession(), patchSession: vi.fn(), land, audio }),
     );
 
-    await waitFor(() => expect(patchSession).toHaveBeenCalled());
+    await waitFor(() => expect(land).toHaveBeenCalled());
 
-    expect(patchSession).toHaveBeenCalledWith(
-      expect.objectContaining({
-        t2Transcript: 'hello world',
-        transcript: 'hello world',
-        activeTranscriptTier: 't2',
-      }),
-    );
-    expect(setTranscript).toHaveBeenCalledWith('hello world');
-  });
-
-  it('keeps the text of clips whose audio is gone', async () => {
-    const patchSession = vi.fn();
-    renderHook(() =>
-      useBackgroundTranscription({
-        session: makeSession(),
-        patchSession,
-        setTranscript: vi.fn(),
-        silencedMergedBlob: makeSilencedBlob(),
-        keptTranscript: 'signed visit',
-      }),
-    );
-    await waitFor(() =>
-      expect(patchSession).toHaveBeenCalledWith(
-        expect.objectContaining({ transcript: 'signed visit\n\nhello world' }),
-      ),
-    );
-  });
-});
-
-describe('useBackgroundTranscription — T3 guard', () => {
-  it('does not patch session when t3Transcript already exists', async () => {
-    const patchSession = vi.fn();
-
-    renderHook(() =>
-      useBackgroundTranscription({
-        session: makeSession({ t3Transcript: 'cloud result' }),
-        patchSession,
-        setTranscript: vi.fn(),
-        silencedMergedBlob: makeSilencedBlob(),
-      }),
-    );
-
-    // Whisper runs but result is discarded
-    await waitFor(() => expect(mockBlobToFloat32).toHaveBeenCalled());
-    await waitFor(() => expect(mockTranscribeFloat32Parallel).toHaveBeenCalled());
-
-    // Allow .then() to settle
-    await new Promise((r) => setTimeout(r, 50));
-
-    expect(patchSession).not.toHaveBeenCalled();
+    expect(land).toHaveBeenCalledWith({ tier: 't2', text: 'hello world', audio });
   });
 });
 
@@ -185,8 +136,8 @@ describe('useBackgroundTranscription — speech-not-found', () => {
       useBackgroundTranscription({
         session: makeSession(),
         patchSession: vi.fn(),
-        setTranscript: vi.fn(),
-        silencedMergedBlob: makeSilencedBlob(),
+        land: vi.fn(),
+        audio: makeAudio(),
       }),
     );
 
@@ -197,49 +148,49 @@ describe('useBackgroundTranscription — speech-not-found', () => {
 });
 
 describe('useBackgroundTranscription — re-run on blob change', () => {
-  it('re-runs T2 when silencedMergedBlob changes', async () => {
-    const blob1 = new Blob([new Uint8Array(100)]);
-    const blob2 = new Blob([new Uint8Array(200)]);
-    const patchSession = vi.fn();
+  it('re-runs T2 when the audio changes', async () => {
+    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '' };
+    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '' };
+    const land = vi.fn();
 
     const { rerender } = renderHook(
-      ({ blob }: { blob: Blob }) =>
+      ({ audio }: { audio: CapturedAudio }) =>
         useBackgroundTranscription({
           session: makeSession(),
-          patchSession,
-          setTranscript: vi.fn(),
-          silencedMergedBlob: blob,
+          patchSession: vi.fn(),
+          land,
+          audio,
         }),
-      { initialProps: { blob: blob1 } },
+      { initialProps: { audio: audio1 } },
     );
 
-    await waitFor(() => expect(patchSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(land).toHaveBeenCalledTimes(1));
 
-    rerender({ blob: blob2 });
+    rerender({ audio: audio2 });
 
-    await waitFor(() => expect(patchSession).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(land).toHaveBeenCalledTimes(2));
   });
 
   it('does not run a second time when the same blob instance is kept', async () => {
-    const blob = new Blob([new Uint8Array(100)]);
-    const patchSession = vi.fn();
+    const audio = { blob: new Blob([new Uint8Array(100)]), kept: '' };
+    const land = vi.fn();
     const session = makeSession();
 
     const { rerender } = renderHook(() =>
       useBackgroundTranscription({
         session,
-        patchSession,
-        setTranscript: vi.fn(),
-        silencedMergedBlob: blob,
+        patchSession: vi.fn(),
+        land,
+        audio,
       }),
     );
 
-    await waitFor(() => expect(patchSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(land).toHaveBeenCalledTimes(1));
 
     rerender();
     await new Promise((r) => setTimeout(r, 50));
 
-    expect(patchSession).toHaveBeenCalledTimes(1);
+    expect(land).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -264,21 +215,20 @@ function deferParallelPass() {
 describe('useBackgroundTranscription — abort on blob change', () => {
   it('aborts the prior pass and starts a fresh one when the blob changes mid-pass', async () => {
     const { resolve } = deferParallelPass();
-    const blob1 = new Blob([new Uint8Array(100)]);
-    const blob2 = new Blob([new Uint8Array(200)]);
-    const patchSession = vi.fn();
-    const setTranscript = vi.fn();
+    const audio1 = { blob: new Blob([new Uint8Array(100)]), kept: '' };
+    const audio2 = { blob: new Blob([new Uint8Array(200)]), kept: '' };
+    const land = vi.fn();
     const session = makeSession();
 
     const { rerender } = renderHook(
-      ({ blob }: { blob: Blob }) =>
+      ({ audio }: { audio: CapturedAudio }) =>
         useBackgroundTranscription({
           session,
-          patchSession,
-          setTranscript,
-          silencedMergedBlob: blob,
+          patchSession: vi.fn(),
+          land,
+          audio,
         }),
-      { initialProps: { blob: blob1 } },
+      { initialProps: { audio: audio1 } },
     );
 
     // First pass is now in-flight (parallel call entered, awaiting resolve).
@@ -288,13 +238,11 @@ describe('useBackgroundTranscription — abort on blob change', () => {
     mockTranscribeFloat32Parallel.mockResolvedValue(['second pass']);
 
     // Change the blob mid-pass — reset effect should abort the first controller.
-    rerender({ blob: blob2 });
+    rerender({ audio: audio2 });
 
     // Second pass should complete and patch with its result.
     await waitFor(() =>
-      expect(patchSession).toHaveBeenCalledWith(
-        expect.objectContaining({ t2Transcript: 'second pass' }),
-      ),
+      expect(land).toHaveBeenCalledWith(expect.objectContaining({ text: 'second pass' })),
     );
 
     // Now resolve the (aborted) first pass; its guard must drop the write so the
@@ -302,28 +250,24 @@ describe('useBackgroundTranscription — abort on blob change', () => {
     resolve(['first pass — should be dropped']);
     await new Promise((r) => setTimeout(r, 50));
 
-    const patchedTexts = patchSession.mock.calls.map(
-      (c) => (c[0] as { t2Transcript?: string }).t2Transcript,
-    );
-    expect(patchedTexts).not.toContain('first pass — should be dropped');
-    expect(setTranscript).not.toHaveBeenCalledWith('first pass — should be dropped');
+    const landedTexts = land.mock.calls.map((c) => (c[0] as { text: string }).text);
+    expect(landedTexts).not.toContain('first pass — should be dropped');
   });
 });
 
 describe('useBackgroundTranscription — abort on unmount', () => {
-  it('does not patchSession/setTranscript after unmount mid-pass', async () => {
+  it('does not land after unmount mid-pass', async () => {
     const { resolve } = deferParallelPass();
-    const patchSession = vi.fn();
-    const setTranscript = vi.fn();
-    const blob = makeSilencedBlob();
+    const land = vi.fn();
+    const audio = makeAudio();
     const session = makeSession();
 
     const { unmount } = renderHook(() =>
       useBackgroundTranscription({
         session,
-        patchSession,
-        setTranscript,
-        silencedMergedBlob: blob,
+        patchSession: vi.fn(),
+        land,
+        audio,
       }),
     );
 
@@ -336,8 +280,7 @@ describe('useBackgroundTranscription — abort on unmount', () => {
     resolve(['post-unmount result']);
     await new Promise((r) => setTimeout(r, 50));
 
-    expect(patchSession).not.toHaveBeenCalled();
-    expect(setTranscript).not.toHaveBeenCalled();
+    expect(land).not.toHaveBeenCalled();
   });
 });
 

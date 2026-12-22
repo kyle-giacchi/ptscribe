@@ -189,16 +189,20 @@ The guard state (`pendingDelete`, `pendingOverwrite`) is local `useState` in the
 **Every session, recorded or uploaded, is transcribed by local Whisper automatically, whatever provider is configured.** Cloud transcription is a separate, explicit action on top. The pipeline is described in [transcription.md](transcription.md).
 
 - **Do not gate the background pass behind a provider check.** Users without a cloud provider would get no transcript.
-- **Do not skip `buildMergedAudioForReview` for uploads.** It builds `silencedMergedBlob`, which both T2 and "Improve with AI" need. Without it the "Processing audio" screen hangs.
-- **Do not pre-compute the speed-up.** It is applied to `silencedMergedBlob` only when a cloud pass runs.
+- **Do not skip `runCaptureEnd` for uploads.** It builds the merged, silence-removed audio, which both T2 and "Improve with AI" need. Without it the "Processing audio" screen hangs.
+- **Do not pre-compute the speed-up.** It is applied to the merged audio only when a cloud pass runs.
 
 ### Machine-tier promotion order
 
-**A new machine result may become the active baseline only if no higher tier has already produced output.** The order is T1 (live) < T2 (local Whisper) < T3 (cloud). `promoteTier` in `src/services/transcript/promoteTier.ts` is the only place that decides this, and producers write through `applyTierWrite` in the same file.
+**For the same audio, a machine result may become the active baseline only if no higher tier has already produced output.** The order is T1 (live) < T2 (local Whisper) < T3 (cloud). `landTier` in `src/services/transcript/transcript.ts` is the only place that decides this. Producers report their text through `land` on `useTranscript` and write nothing themselves.
+
+- **Newer audio wins over a higher tier.** T2 over audio that T3 never heard replaces the cloud text, because the cloud pass is spent and the new recording would otherwise be missing ([CONTEXT.md](../CONTEXT.md#re-opening-capture-from-curate)). T3 for older audio is dropped once T2 has covered the newer audio. Audio is compared by object identity, so do not copy a `CapturedAudio`.
 
 - **The guard reads the frozen `t1/t2/t3Transcript` fields, not `activeTranscriptTier`.** The fields are evidence of which tiers ran. The active tier is a pointer that Revert, Re-open and edits move.
-- **`applyTierWrite` is the whole write:** promote, freeze the tier's own field, clear `editedTranscript`. Do not patch those fields by hand.
-- **`null` means a higher tier already won:** write nothing. Re-running the same tier may replace its own result.
+- **The Transcript has two copies,** the Session and the reducer's on-screen document. `writeTranscript` in `useTranscript.ts` updates both. Do not patch those fields by hand.
+- **Edits made before the capture began are replaced; edits typed since stay on top** of a T1 or T2 result. T3 replaces all edits.
+- **Nothing lands on a `finalized` session.** Anything that adds audio must set the status back to `draft` first, or its text is dropped.
+- **`null` means the result must be dropped:** write nothing. Re-running the same tier may replace its own result.
 
 ### Worker pool and device guards
 
@@ -222,14 +226,16 @@ Rationale: each worker loads a full copy of the whisper-tiny ONNX weights (~40 M
 
 ### Model cache is app-global and survives every reset path
 
-The Whisper weights live in their own IndexedDB database, **`ptscribe-model-cache`** (`whisper.worker.ts`), distinct from `ptnotes-audio` (clip audio) and from `localStorage` (AppData). It is the **sole** cache for the weights — the Workbox SW matches `/api/model/*` as `/\/api\/.*/ → NetworkOnly` _first_, so the service worker never caches them. It is scoped to **neither a `Session` nor a patient**; it is app-global infrastructure. See [ADR-0002](adr/0002-whisper-model-cache-persistence.md).
+The Whisper weights live in their own IndexedDB database, **`ptscribe-model-cache`** (`modelCache.ts`), distinct from `ptnotes-audio` (clip audio) and from `localStorage` (AppData). It is the **sole** cache for the weights — the Workbox SW matches `/api/model/*` as `/\/api\/.*/ → NetworkOnly` _first_, so the service worker never caches them. It is scoped to **neither a `Session` nor a patient**; it is app-global infrastructure. See [ADR-0002](adr/0002-whisper-model-cache-persistence.md).
 
 Rules:
 
 - **No reset path may clear `ptscribe-model-cache`.** `doResetSession` (`useSessionMachine`), demo "Start fresh" (`DemoBootstrap`), and Settings' "Erase ALL local data" (`Settings.tsx`, which calls `audioRepository.clear()`) must all leave it intact. The model is a public, non-PHI asset — preserving it across a full wipe leaks nothing and keeps local transcription instantly ready. A regression test guards this; do not "fix" it by adding a blanket clear-all.
 - **`navigator.storage.persist()` is requested for all users at startup** (demo, unauthenticated, authenticated), idempotently. It is the only defense against the browser evicting the weights from IDB. Do not re-gate it behind auth/demo.
-- **The `ml-assets` Workbox cache has no `maxAgeSeconds`.** The onnxruntime WASM runtime must not time-expire (Workbox's expiration plugin purges proactively, independent of storage pressure). Rely on `maxEntries` LRU only; content-hashed filenames make a stale entry benign.
-- **Cache is cleared only on load _exhaustion_, never on a transient retry.** The interceptor is strictly cache-first with no bypass, so a corrupt file is otherwise permanent. The auto-retry inside `whisperLoader` must stay cache-preserving (it handles the `pipelineLoadPromise` init race); only genuine exhaustion — and the explicit Settings "Clear & re-download model" / gate "Retry" — clears the store. A `CACHE_VERSION` stamp evicts stale files on a deliberate model swap.
+- **The `ml-assets` Workbox cache has no `maxAgeSeconds`.** The onnxruntime WASM runtime must not time-expire (Workbox's expiration plugin purges proactively, independent of storage pressure). Rely on `maxEntries` LRU only; content-hashed filenames make a stale entry benign. Import runtime files with `?url`; never copy them to an unhashed path, or returning users keep an old runtime under new JS.
+- **Model requests go through `env.fetch` (`createModelFetch` in `modelCache.ts`).** transformers.js captures `globalThis.fetch` at import, so patching the global does nothing. Never cache the reply to a `Range` request: transformers probes file sizes with `bytes=0-0`.
+- **The transformers.js wasm runtime ships gzipped** (`gzippedOrtWasm` in `vite.config.ts`, unpacked by `loadOrtRuntime`). Raw, it is over Cloudflare's 25 MiB per-asset limit and `wrangler deploy` fails. The `onnxruntime-web-use-extern-wasm` resolve condition stops Vite from emitting the raw copy as well.
+- **Cache is cleared only on load _exhaustion_, never on a transient retry.** `createModelFetch` is strictly cache-first with no bypass, so a corrupt file is otherwise permanent. The auto-retry inside `whisperLoader` must stay cache-preserving (it handles the `pipelineLoadPromise` init race); only genuine exhaustion — and the explicit Settings "Clear & re-download model" / gate "Retry" — clears the store. A `CACHE_VERSION` stamp evicts stale files on a deliberate model swap.
 
 ## Type changes ripple
 
@@ -252,9 +258,10 @@ Two on-device models exist, chosen by `settings.session.piiModel`:
 Rules:
 
 - **Models load lazily**, on the clinician's first deep scan. Do not preload them at boot.
-- **The fetch interceptor in `privacyFilter.worker.ts` always runs, in dev too.** Do not gate it to production.
+- **The model gives no character offsets, and silently ignores text past its token limit.** `nerSpans.ts` handles both: `tokensToSpans` locates tokens in the text, `chunkText` splits long transcripts. Do not read `start`/`end` from the pipeline output.
+- **The cached model fetch (`transformersEnv.ts`) always runs, in dev too.** Do not gate it to production.
 - **R2 keys mirror the HuggingFace path** (`openai/privacy-filter/resolve/main/<file>`). `python scripts/convert-privacy-filter.py` seeds them. A different prefix makes every request miss R2.
-- `env.useBrowserCache` stays `false`: the interceptor owns caching, in IndexedDB.
+- `env.useBrowserCache` stays `false`: `createModelFetch` owns caching, in IndexedDB.
 
 ## D1 config sync — clinical exclusion has exactly one chokepoint
 

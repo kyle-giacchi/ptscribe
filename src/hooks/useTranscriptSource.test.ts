@@ -5,7 +5,7 @@ import * as demo from '@/lib/demoMode';
 import { useTranscriptSource, type UseTranscriptSourceParams } from './useTranscriptSource';
 import { MAX_TRANSCRIBES_PER_SESSION } from '@/types';
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/services/ai/client/cloudflare', () => ({ transcribeWithCloudflare: vi.fn() }));
 // useBackgroundTranscription pulls in NotificationsProvider via useNotifications;
 // stub it so the hook renders without the full provider tree.
@@ -13,10 +13,16 @@ vi.mock('./useBackgroundTranscription', () => ({
   useBackgroundTranscription: () => ({ phase: 'idle' }),
 }));
 
+const audio = { blob: new Blob(['x'], { type: 'audio/webm' }), kept: '' };
+
+function makeTranscript(land = vi.fn(() => true)) {
+  return { audio, land } as unknown as UseTranscriptSourceParams['transcript'];
+}
+
 function makeParams(overrides: Record<string, unknown> = {}): UseTranscriptSourceParams {
   return {
     session: { id: 's1', type: 'evaluation', clips: [], status: 'draft' } as never,
-    silencedMergedBlob: new Blob(['x'], { type: 'audio/webm' }),
+    transcript: makeTranscript(),
     settings: { audio: { speedUp: { enabled: false, speed: 1.25 } } } as never,
     patchSession: vi.fn(),
     dispatch: vi.fn(),
@@ -82,21 +88,22 @@ describe('runT3 session-backed cap', () => {
     });
     const { result } = renderHook(() => useTranscriptSource(params));
     await result.current.runT3();
-    expect(params.patchSession).toHaveBeenCalledWith(
-      expect.objectContaining({ cloudTranscribeCount: 1 }),
+    expect(params.transcript.land).toHaveBeenCalledWith(
+      { tier: 't3', text: 'final transcript', audio },
+      { status: 'draft', cloudTranscribeCount: 1 },
     );
+    expect(toast.success).toHaveBeenCalled();
   });
 
-  it('keeps the text of clips whose audio is gone', async () => {
+  it('says so when the text was dropped for newer audio', async () => {
     vi.spyOn(demo, 'isDemoMode').mockReturnValue(false);
     const { transcribeWithCloudflare: transcribe } =
       await import('@/services/ai/client/cloudflare');
-    (transcribe as Mock).mockResolvedValue({ text: 'new clip' });
-    const params = makeParams({ keptTranscript: 'signed visit' });
+    (transcribe as Mock).mockResolvedValue({ text: 'old audio' });
+    const params = makeParams({ transcript: makeTranscript(vi.fn(() => false)) });
     const { result } = renderHook(() => useTranscriptSource(params));
     await result.current.runT3();
-    expect(params.patchSession).toHaveBeenCalledWith(
-      expect.objectContaining({ t3Transcript: 'signed visit\n\nnew clip' }),
-    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalled();
   });
 });

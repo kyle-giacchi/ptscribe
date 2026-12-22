@@ -101,3 +101,68 @@ test('a split recording is saved, transcribed, and survives finalize + reload', 
   await expect(page.getByText(TRANSCRIPT).first()).toBeVisible();
   expect(await liveMicTracks(page)).toBe(0);
 });
+
+/** A mono 16-bit WAV with a tone, so silence removal keeps it. */
+function wav(seconds: number): Buffer {
+  const rate = 16_000;
+  const samples = rate * seconds;
+  const buf = Buffer.alloc(44 + samples * 2);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + samples * 2, 4);
+  buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36);
+  buf.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) {
+    buf.writeInt16LE(Math.round(12_000 * Math.sin((2 * Math.PI * 220 * i) / rate)), 44 + i * 2);
+  }
+  return buf;
+}
+
+test('audio uploaded to a finalized session replaces its transcript', async ({ page }) => {
+  test.setTimeout(45_000);
+  await stubNetwork(page);
+  const SECOND = 'Second file adds a home exercise plan.';
+  let heard = TRANSCRIPT;
+  // The worker asks for its answer each time, so the second pass can differ.
+  await page.route('**/__heard', (route) => route.fulfill({ body: heard }));
+  await page.route('**/whisper.worker.ts*', async (route) =>
+    route.fulfill({
+      response: await route.fetch(),
+      body: `self.onmessage = async ({ data: { id, type } }) => {
+        const text = type === 'preload' ? '' : await (await fetch('/__heard')).text();
+        self.postMessage({ id, type: 'result', text });
+      };`,
+    }),
+  );
+  const upload = (name: string) =>
+    page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({ name, mimeType: 'audio/wav', buffer: wav(3) });
+
+  await openDemoSession(page);
+  await upload('first.wav');
+  await expect(page.getByText(TRANSCRIPT).first()).toBeVisible({ timeout: 20_000 });
+  await generateNote(page);
+  await page.getByRole('button', { name: 'Sign & export' }).click();
+  await page.getByRole('button', { name: 'Keep exploring' }).click();
+  await expect(page.getByRole('button', { name: 'Unlock' })).toBeVisible();
+
+  heard = SECOND;
+  await page.getByRole('button', { name: 'Add clip menu' }).click();
+  await upload('second.wav');
+  await expect(page.getByText(SECOND).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(TRANSCRIPT)).toHaveCount(0);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Continue session' }).click();
+  await page.getByRole('button', { name: 'Return to Notes' }).click();
+  await expect(page.getByText(SECOND).first()).toBeVisible({ timeout: 20_000 });
+});

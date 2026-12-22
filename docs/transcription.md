@@ -7,7 +7,7 @@ How audio becomes text in PTScribe: three machine tiers plus the clinician's edi
 | Tier       | Source                                                                 | When it runs                                                                        | Network                                         |
 | ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
 | **T1**     | Live preview: recorder chunks → `whisper-tiny.en` in a Web Worker      | During recording; drained on pause and stop                                         | None (Web Speech opt-in uses the browser's own) |
-| **T2**     | Local Whisper over the whole visit: same model, in-browser worker pool | Automatically, once `buildMergedAudioForReview` has produced `silencedMergedBlob`   | None                                            |
+| **T2**     | Local Whisper over the whole visit: same model, in-browser worker pool | Automatically, once `runCaptureEnd` has produced the merged audio                   | None                                            |
 | **T3**     | Deepgram Nova-3 with speaker diarization                               | Only when the clinician clicks "Improve with AI"; 1 per session, never in demo mode | Our Worker → Workers AI                         |
 | **Edited** | Clinician typing, or an applied PII scrub                              | On commit in the Transcript panel, or "Apply" in the scrub modal                    | None                                            |
 
@@ -28,7 +28,7 @@ How audio becomes text in PTScribe: three machine tiers plus the clinician's edi
 
 ## Write paths
 
-All three machine tiers go through `src/services/transcript/promoteTier.ts`. `applyTierWrite` returns one patch that sets the baseline, freezes the tier's own field and clears `editedTranscript`, or `null` when a higher tier has already produced text.
+`useTranscript` owns the Transcript. All three machine tiers report their text to its `land`, and `landTier` in `src/services/transcript/transcript.ts` returns one patch that sets the baseline, freezes the tier's own field and replaces older edits, or `null` when the result must be dropped ([rules](invariants.md#machine-tier-promotion-order)). `writeTranscript` then updates the Session and the on-screen copy together.
 
 ### T1 — live preview
 
@@ -43,15 +43,14 @@ With `settings.session.webSpeechEnabled` on (default off), `useWebSpeechTranscri
 ### T2 — Local Whisper auto-pass (`useBackgroundTranscription`)
 
 ```
-silencedMergedBlob (all clips, silence removed)
+merged audio (all clips, silence removed)
   → transcribeWithLocalWhisper
       → split into 2-minute chunks (LOCAL_CHUNK_SEC)
       → Silero VAD per chunk, then Whisper per chunk across the worker pool
-  → withKeptTranscript(kept text, result)
-  → applyTierWrite({ tier: 't2', text })
+  → land({ tier: 't2', text, audio })   ← puts the kept text in front
 ```
 
-- Runs once per blob, for every provider setting, and again when another clip changes the blob.
+- Runs once per Capture end, for every provider setting, and again over all clips when another one is added. That result replaces an earlier cloud transcript.
 - **Kept text:** when an earlier clip's audio has been purged, its text can't be re-created, so it is put in front of the new result (T3 does the same).
 - A result that arrives after Finalize is dropped.
 - No speech found is not a failure: the clinician gets a warning and an empty, editable transcript.
@@ -60,17 +59,17 @@ silencedMergedBlob (all clips, silence removed)
 ### T3 — "Improve with AI" (`useTranscriptSource.runT3`)
 
 ```
-silencedMergedBlob
+merged audio
   → speedUpAudio (only if settings.audio.speedUp.enabled; never stored)
   → one POST /api/transcribe for the whole visit
-  → applyTierWrite({ tier: 't3', text }), cloudTranscribeCount + 1
+  → land({ tier: 't3', text, audio }), cloudTranscribeCount + 1
 ```
 
-The count goes up only when text came back, so a failed call does not use the session's one pass.
+The count goes up only when text came back, so a failed call does not use the session's one pass. If audio was added while the call ran and T2 already covered it, the cloud text is dropped with a warning, and the pass is still spent.
 
 ### Edited
 
-`useSessionMachine` owns both paths. `editTranscript` changes memory only and `commitTranscriptEdits` persists; `applyScrub` persists at once. Committing an empty field removes the overlay. The scrub modal runs its regex pass locally and loads the NER model only when the clinician asks for the deep scan.
+`useTranscript` owns both paths. `edit` changes memory only and `commitEdits` persists; `replaceEdits` (PII scrub, Revert edits) persists at once. Committing an empty field removes the overlay. The scrub modal runs its regex pass locally and loads the NER model only when the clinician asks for the deep scan.
 
 ## Revert
 

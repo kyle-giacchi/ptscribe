@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { transcribeWithCloudflare } from '@/services/ai/client/cloudflare';
-import { applyTierWrite, demoteTier, withKeptTranscript } from '@/services/transcript/promoteTier';
 import { AiCallError, friendlyAiError } from '@/services/ai/errors';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { runAiCall } from './ai/runAiCall';
@@ -10,6 +9,7 @@ import { speedUpAudio, type SpeedFactor } from '@/lib/audio/timeStretch';
 import { isDemoMode } from '@/lib/demoMode';
 import { useBackgroundTranscription } from './useBackgroundTranscription';
 import type { BackgroundT2State } from './useBackgroundTranscription';
+import type { TranscriptOwner } from './useTranscript';
 import type { useActionGuard } from './useActionGuard';
 import type { SessionMachineAction } from './sessionMachine/types';
 import { MAX_TRANSCRIBES_PER_SESSION } from '@/types';
@@ -17,9 +17,7 @@ import type { Session, Settings } from '@/types';
 
 export interface UseTranscriptSourceParams {
   session: Session | undefined;
-  silencedMergedBlob: Blob | null;
-  /** Text of clips whose audio is gone; goes before every new transcription. */
-  keptTranscript?: string;
+  transcript: TranscriptOwner;
   settings: Settings;
   patchSession: (patch: Partial<Session>) => void;
   dispatch: Dispatch<SessionMachineAction>;
@@ -35,8 +33,9 @@ interface TranscriptSourceResult {
 }
 
 /**
- * Owns the transcript tier lifecycle for a session:
- *   - T2: auto-fires local Whisper when silencedMergedBlob is available
+ * Runs the whole-visit transcription passes and reports their text to
+ * `useTranscript`, which owns the Transcript:
+ *   - T2: auto-fires local Whisper when a Capture end has produced audio
  *   - T3: cloud Nova on explicit user action ("Improve with AI")
  *   - Revert: falls back to T2 → T1
  *
@@ -45,32 +44,18 @@ interface TranscriptSourceResult {
  */
 export function useTranscriptSource({
   session,
-  silencedMergedBlob,
-  keptTranscript = '',
+  transcript,
   settings,
   patchSession,
   dispatch,
   checkActionGuard,
   recordAction,
 }: UseTranscriptSourceParams): TranscriptSourceResult {
-  // The transcript document lives in the machine reducer; tier producers write
-  // the baseline through dispatch. useBackgroundTranscription keeps its narrow
-  // setTranscript param (internal seam) and receives a dispatch-backed adapter.
-  const setBaseline = useCallback(
-    (text: string) => dispatch({ type: 'transcript/setBaseline', text }),
-    [dispatch],
-  );
-  const clearEdited = useCallback(
-    () => dispatch({ type: 'transcript/setEdited', text: '' }),
-    [dispatch],
-  );
-
   const backgroundT2 = useBackgroundTranscription({
     session,
     patchSession,
-    setTranscript: setBaseline,
-    silencedMergedBlob,
-    keptTranscript,
+    audio: transcript.audio,
+    land: transcript.land,
   });
 
   const runT3 = useCallback(
@@ -82,7 +67,8 @@ export function useTranscriptSource({
         return;
       }
       if (!session) return;
-      if (!silencedMergedBlob) {
+      const { audio } = transcript;
+      if (!audio) {
         toast.error('No audio to transcribe yet. Record or upload audio first.');
         return;
       }
@@ -113,7 +99,7 @@ export function useTranscriptSource({
         execute: async (signal) => {
           // Apply speed-up to the combined silenced blob if enabled.
           // Speed-up is generated on demand — never pre-computed.
-          let blobToSend: Blob = silencedMergedBlob;
+          let blobToSend = audio.blob;
           let speedReport: { savedSec: number; originalSec: number } | undefined;
 
           const su = settings.audio.speedUp;
@@ -146,22 +132,11 @@ export function useTranscriptSource({
         onSuccess: ({ result, speedReport }) => {
           const heard = result.text?.trim() ?? '';
           if (heard) {
-            const text = withKeptTranscript(keptTranscript, heard);
-            setBaseline(text);
-            clearEdited();
-            // T3 is the top tier — applyTierWrite never blocks it; the fallback
-            // is defensive only. t3Transcript frozen here; t2 preserved untouched.
-            const patch = applyTierWrite(session, { tier: 't3', text }) ?? {
-              transcript: text,
-              activeTranscriptTier: 't3' as const,
-              editedTranscript: undefined,
-              t3Transcript: text,
-            };
-            patchSession({
-              ...patch,
-              status: 'draft',
-              cloudTranscribeCount: spent + 1,
-            });
+            // The run is spent even when its text is dropped.
+            const landed = transcript.land(
+              { tier: 't3', text: heard, audio },
+              { status: 'draft', cloudTranscribeCount: spent + 1 },
+            );
             recordAction('transcribe');
             dispatch({
               type: 'transcribe/success',
@@ -172,7 +147,13 @@ export function useTranscriptSource({
                 speedOriginalSec: speedReport?.originalSec ?? 0,
               },
             });
-            toast.success('Transcription complete.');
+            if (landed) {
+              toast.success('Transcription complete.');
+            } else {
+              toast.warning(
+                'Cloud transcription not used: audio was added while it ran, and the newer transcript covers it.',
+              );
+            }
           } else {
             dispatch({ type: 'transcribe/empty' });
             toast.error('Transcription returned no text. Try again or check your audio.');
@@ -228,35 +209,16 @@ export function useTranscriptSource({
         },
       });
     },
-    [
-      session,
-      silencedMergedBlob,
-      keptTranscript,
-      settings,
-      checkActionGuard,
-      recordAction,
-      patchSession,
-      setBaseline,
-      clearEdited,
-      dispatch,
-    ],
+    [session, transcript, settings, checkActionGuard, recordAction, patchSession, dispatch],
   );
 
   const revertToLocal = useCallback(() => {
-    const demoted = demoteTier(session ?? {});
-    if (demoted) {
-      setBaseline(demoted.text);
-      clearEdited();
-      patchSession({
-        transcript: demoted.text,
-        activeTranscriptTier: demoted.tier,
-        editedTranscript: undefined,
-      });
+    if (transcript.revertToLocal()) {
       toast.success('Reverted to local transcription.');
     } else {
       toast.error('No local transcription to revert to.');
     }
-  }, [session, setBaseline, clearEdited, patchSession]);
+  }, [transcript]);
 
   const clearTranscribeAiError = useCallback(() => {
     dispatch({ type: 'transcribe/clearAiError' });

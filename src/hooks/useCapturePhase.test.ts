@@ -49,6 +49,8 @@ function setup(session: Partial<Session> = {}) {
     order.push('flush');
     return '';
   });
+  const patchSession = vi.fn();
+  const captured = vi.fn();
   const { result } = renderHook(() =>
     useCapturePhase({
       session: { id: 's1', clips: [], ...session } as unknown as Session,
@@ -57,7 +59,8 @@ function setup(session: Partial<Session> = {}) {
       webSpeechEnabled: false,
       sortedClips: [],
       settings: { recordingLimits: { maxMinutes: 90 }, audio: {} } as Settings,
-      patchSession: vi.fn(),
+      transcript: { beginCapture: vi.fn(), captured },
+      patchSession,
       patchClips: (mapper) => {
         clips = mapper(clips);
       },
@@ -66,7 +69,7 @@ function setup(session: Partial<Session> = {}) {
       dispatch: vi.fn(),
     }),
   );
-  return { result, recorder, order, clips: () => clips };
+  return { result, recorder, order, patchSession, clips: () => clips };
 }
 
 beforeEach(async () => {
@@ -164,23 +167,26 @@ describe('useCapturePhase — splitting a long recording', () => {
   });
 });
 
-describe('useCapturePhase — clips whose audio was purged', () => {
-  const end = (droppedClips: number) => ({
-    silenced: new Blob(['x']),
-    droppedClips,
-    trimFailures: 0,
-    baseline: '',
-    t1: '',
+describe('useCapturePhase — upload', () => {
+  it('re-opens a finalized session once the audio is saved, so its text can land', async () => {
+    const { result, patchSession } = setup({ status: 'finalized' });
+    const src = vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      this.onerror?.('unreadable');
+    });
+
+    await act(() => result.current.handleUploadAudio(new File(['x'], 'a.mp3')));
+    src.mockRestore();
+
+    expect(patchSession).toHaveBeenCalledWith({ status: 'draft' });
   });
 
-  it('exposes the existing text only when some audio could not be loaded', async () => {
-    const { result } = setup({ transcript: 'signed visit' });
-    h.captureEnd.mockResolvedValue(end(1));
-    await act(() => result.current.endCapture());
-    expect(result.current.keptTranscript).toBe('signed visit');
-
-    h.captureEnd.mockResolvedValue(end(0));
-    await act(() => result.current.endCapture());
-    expect(result.current.keptTranscript).toBe('');
+  it('leaves a finalized session alone when the file is refused', async () => {
+    const { result, patchSession } = setup({ status: 'finalized' });
+    await act(() =>
+      result.current.handleUploadAudio(new File(['x'], 'a.txt', { type: 'text/plain' })),
+    );
+    expect(patchSession).not.toHaveBeenCalled();
   });
 });

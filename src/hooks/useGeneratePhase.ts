@@ -3,10 +3,12 @@ import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { useNotes } from '@/contexts/NotesProvider';
 import { generateNote } from '@/services/ai/generate';
-import { compactNote, compactSession, thawNote, thawSession } from '@/services/note/compaction';
+import { compactNote, thawNote } from '@/services/note/compaction';
+import { compactSession, thawSession } from '@/services/transcript/transcript';
 import { AiCallError, friendlyAiError } from '@/services/ai/errors';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { runAiCall } from './ai/runAiCall';
+import { writeTranscript } from './useTranscript';
 import type { useActionGuard } from './useActionGuard';
 import type { SessionMachineAction } from './sessionMachine/types';
 import { MAX_GENERATES_PER_SESSION, isSelfHostedProvider } from '@/types';
@@ -384,13 +386,21 @@ export function useGeneratePhase({
     const target = ensureNote();
     finalizeNote(target.id, compactNote(target, transcript));
     // finalizedAt anchors finalize-gated audio retention (CONTEXT.md §Audio retention).
-    patchSession({
-      ...compactSession(session!, transcript),
-      status: 'finalized',
-      finalizedAt: Date.now(),
-    });
+    writeTranscript(
+      { ...compactSession(session!, transcript), status: 'finalized', finalizedAt: Date.now() },
+      patchSession,
+      dispatch,
+    );
     toast.success('Note finalized');
-  }, [missingRequiredLabels, ensureNote, finalizeNote, patchSession, session, transcript]);
+  }, [
+    missingRequiredLabels,
+    ensureNote,
+    finalizeNote,
+    patchSession,
+    dispatch,
+    session,
+    transcript,
+  ]);
 
   const unfinalize = useCallback(() => {
     if (!note) return;
