@@ -78,6 +78,11 @@ export function applyTierWrite(
   };
 }
 
+/** Re-transcribing only part of a visit's audio must not drop the rest of its text. */
+export function withKeptTranscript(kept: string, produced: string): string {
+  return kept ? `${kept}\n\n${produced}` : produced;
+}
+
 const LOCAL_TIERS: MachineTier[] = ['t2', 't1']; // descending rank, cloud (t3) excluded
 
 /**

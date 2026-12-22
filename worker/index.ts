@@ -61,7 +61,7 @@ export interface Env {
    *  Configured via the `ratelimits` block in wrangler.jsonc, not in code.
    *  Optional so local dev / unconfigured deploys fail open. */
   API_RATE_LIMITER?: RateLimitBinding;
-  /** Per-IP pre-gate limit on all /api/* and /api/model/* traffic. Configured
+  /** Per-IP pre-gate limit on /api/* and on model files not yet in R2. Configured
    *  in wrangler.jsonc. Optional → fail open when absent. */
   PREGATE_RATE_LIMITER?: RateLimitBinding;
   MODELS?: R2Bucket;
@@ -169,9 +169,7 @@ export default {
         );
       }
     } else if (url.pathname.startsWith('/api/model/') && request.method === 'GET') {
-      res = await withGate(request, env, { origin: 'skip' }, () =>
-        handleModelFile(request, url, env, ctx),
-      );
+      res = await handleModelFile(request, url, env, ctx);
     } else if (url.pathname.startsWith('/api/')) {
       res = await handleApi(request, env, url);
     } else {
@@ -183,22 +181,10 @@ export default {
 };
 
 /**
- * Security headers applied to every response. The CSP here is the local-first
- * boundary: a single compromised dependency can no longer reach an attacker
- * server, and an iframed clone cannot host this app for clickjacking.
- *
- * Notes on the directives:
- *   - `script-src 'self'`: bundled JS only. No inline scripts; no third-party.
- *   - `style-src 'self' 'unsafe-inline'`: inline `style={{}}` from React. To be
- *     tightened with a nonce later.
- *   - `worker-src 'self' blob:`: `MediaRecorder`, `timeStretch.worker.ts`, and
- *     transformers.js load from blob URLs.
- *   - `connect-src 'self' https://huggingface.co`: same-origin XHR/fetch for`/api/*`.
- *     Model files are served via `/api/model/*` (R2 proxy). HuggingFace is
- *     a client-side fallback in whisper.worker.ts when the bucket is unseeded.
- *   - `media-src 'self' blob:`: <audio> sources blob URLs from IndexedDB.
- *   - `frame-ancestors 'none'`: blocks framing entirely (better than X-Frame).
- *   - `object-src 'none'`: no plugins; `base-uri 'self'`: no <base> hijack.
+ * Security headers for every Worker response. Static assets and SPA pages never
+ * reach the Worker: public/_headers carries the same set for them, and
+ * securityHeaders.test.ts fails if the two drift. The reasons for each CSP
+ * loosening are documented in that file.
  */
 function withSecurityHeaders(res: Response, url: URL): Response {
   // Don't rewrite the body — clone headers and re-emit. Avoid mutating opaque
@@ -207,13 +193,12 @@ function withSecurityHeaders(res: Response, url: URL): Response {
 
   const csp = [
     "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' https://fonts.googleapis.com",
-    "style-src-attr 'unsafe-inline'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
     "font-src 'self' data: https://fonts.gstatic.com",
-    "connect-src 'self' https://huggingface.co",
+    "connect-src 'self' https: http: data:",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
@@ -305,6 +290,13 @@ async function handleModelFile(
     return response;
   }
 
+  // Only this path is limited: one Whisper load asks for more files than the
+  // per-minute limit allows, and cached or R2 files are cheap to serve.
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  if (!(await checkPreGateLimit(env, ip)).allowed) {
+    return apiError('RATE_LIMITED', 'Rate limit exceeded', 429);
+  }
+
   // R2 miss — proxy from HuggingFace so the app works before model files are uploaded.
   // This is the *sole* model source until R2 is seeded, so it gets a timeout +
   // one retry; terminal failure logs for the operator and returns 404 as before.
@@ -376,9 +368,8 @@ function isOriginAllowed(origin: string, requestUrl: string, env: Env): boolean 
 
 interface GateOptions {
   /** 'strict' denies a missing Origin (AI proxy); 'lenient' allows it
-   *  (browser same-origin sub-routes); 'skip' bypasses the Origin check
-   *  entirely (model file GETs). */
-  origin: 'strict' | 'lenient' | 'skip';
+   *  (browser same-origin sub-routes). */
+  origin: 'strict' | 'lenient';
 }
 
 async function withGate(
@@ -392,7 +383,7 @@ async function withGate(
     if (!origin || !isOriginAllowed(origin, request.url, env)) {
       return apiError('FORBIDDEN', 'Origin not allowed', 403);
     }
-  } else if (opts.origin === 'lenient') {
+  } else {
     if (origin && !isOriginAllowed(origin, request.url, env)) {
       return apiError('FORBIDDEN', 'Origin not allowed', 403);
     }
@@ -660,6 +651,9 @@ async function handleGenerate(
   return apiError('SIGNIN_REQUIRED', 'Sign in to generate notes', 401);
 }
 
+/** Roughly 2.5 hours of nonstop speech; recording allows 90 minutes. */
+const MAX_USER_PROMPT_CHARS = 150_000;
+
 /** Parse + validate the shared generation fields, or a 4xx Response. */
 async function parseGenerateBody(request: Request): Promise<GenerateBody | Response> {
   let body: GenerateBody;
@@ -671,8 +665,8 @@ async function parseGenerateBody(request: Request): Promise<GenerateBody | Respo
   if (!body.model || !body.system || !body.user) {
     return apiError('MISSING_FIELDS', 'Missing model/system/user', 400);
   }
-  if (body.user.length > 50_000) {
-    return apiError('MISSING_FIELDS', 'user prompt too large', 400);
+  if (body.user.length > MAX_USER_PROMPT_CHARS) {
+    return apiError('PAYLOAD_TOO_LARGE', 'user prompt too large', 413);
   }
   return body;
 }
@@ -795,19 +789,21 @@ async function dispatchGeneration(
   opts: { surfaceProviderErrors: boolean },
 ): Promise<Response> {
   const req = adapter.buildRequest(input);
+  // Its own code, not UPSTREAM_TIMEOUT: a retry would pay for the same long note again.
+  const timedOut = () => {
+    console.error(`[generate] ${adapter.id} upstream timed out after ${GENERATION_TIMEOUT_MS}ms`);
+    return apiError('GENERATION_TIMEOUT', 'Note generation timed out', 504);
+  };
   let upstream: Response;
   try {
     upstream = await fetch(req.url, {
       method: 'POST',
       headers: req.headers,
       body: req.body,
-      signal: AbortSignal.timeout(ANTHROPIC_TIMEOUT_MS),
+      signal: AbortSignal.timeout(GENERATION_TIMEOUT_MS),
     });
   } catch (err) {
-    if (isTimeoutError(err)) {
-      console.error(`[generate] ${adapter.id} upstream timed out after ${ANTHROPIC_TIMEOUT_MS}ms`);
-      return apiError('UPSTREAM_TIMEOUT', 'Note generation timed out', 504);
-    }
+    if (isTimeoutError(err)) return timedOut();
     console.error(`[generate] ${adapter.id} upstream fetch failed: ${(err as Error).message}`);
     return apiError('UPSTREAM_FAILED', 'Note generation failed upstream', 502);
   }
@@ -837,7 +833,19 @@ async function dispatchGeneration(
     );
   }
 
-  const text = adapter.extractText(await upstream.json());
+  let payload: unknown;
+  try {
+    payload = await upstream.json();
+  } catch (err) {
+    // The timeout signal also covers the body read.
+    if (isTimeoutError(err)) return timedOut();
+    throw err;
+  }
+  // Before the empty check: Gemini can spend the whole cap on thinking and return no text.
+  if (adapter.isTruncated(payload)) {
+    return apiError('OUTPUT_TRUNCATED', 'Note was cut off at the output limit', 502);
+  }
+  const text = adapter.extractText(payload);
   if (!text) return apiError('EMPTY_TEXT', 'Provider response had no text content', 502);
   return json({ text });
 }
@@ -849,9 +857,11 @@ async function dispatchGeneration(
 const RATE_LIMIT_GLOBAL_PER_DAY = 500;
 
 // Upstream timeouts. Without these, a slow/hung upstream blocks the request to
-// the Worker wall-clock limit while holding a rate-limit slot. Anthropic is
+// the Worker wall-clock limit while holding a rate-limit slot. Generation is
 // generous (long completions); transcription and per-file model fetches are tighter.
-const ANTHROPIC_TIMEOUT_MS = 60_000; // note generation; long completions
+// 8192 output tokens at ~50 tokens/s is ~165s. Stays under the client's 180s abort
+// (AI_CALL_TIMEOUT_MS) so the Worker's non-retryable answer reaches the browser.
+const GENERATION_TIMEOUT_MS = 170_000;
 const WORKERS_AI_TIMEOUT_MS = 45_000; // transcription (Nova / Whisper)
 const HF_FETCH_TIMEOUT_MS = 30_000; // per-attempt model-file fetch
 
@@ -884,7 +894,8 @@ function isTimeoutError(err: unknown): boolean {
   return name === 'TimeoutError' || name === 'AbortError';
 }
 
-// Pre-gate per-IP limit on all /api/* (and /api/model/*) traffic. Backed by the
+// Pre-gate per-IP limit on /api/* traffic, and on /api/model/* files that miss
+// both the edge cache and R2. Backed by the
 // Rate Limiting binding — no KV reads/writes, so unauthenticated/static/model
 // traffic no longer touches KV. Fail open when the binding is absent (local dev).
 async function checkPreGateLimit(env: Env, ip: string): Promise<{ allowed: boolean }> {
@@ -905,7 +916,12 @@ async function checkGlobalDailyLimit(env: Env): Promise<{ allowed: boolean }> {
   const raw = await env.RATE_LIMIT.get(key);
   const count = raw ? parseInt(raw, 10) : 0;
   if (count >= RATE_LIMIT_GLOBAL_PER_DAY) return { allowed: false };
-  await env.RATE_LIMIT.put(key, String(count + 1), { expirationTtl: 172800 });
+  try {
+    await env.RATE_LIMIT.put(key, String(count + 1), { expirationTtl: 172800 });
+  } catch (err) {
+    // KV allows one write per second per key; losing a count is fine for a rough cap.
+    console.error(`[rate-limit] daily counter write failed: ${(err as Error).message}`);
+  }
   return { allowed: true };
 }
 
@@ -945,6 +961,8 @@ type ErrorCode =
   | 'DEMO_DISABLED'
   | 'UPSTREAM_FAILED'
   | 'UPSTREAM_TIMEOUT'
+  | 'GENERATION_TIMEOUT'
+  | 'OUTPUT_TRUNCATED'
   // BYOK generation (ADR-0009/0010, issue 03)
   | 'SIGNIN_REQUIRED'
   | 'INVALID_PROVIDER'

@@ -10,6 +10,7 @@ import { defaultAppData } from '@/schemas';
 import { dataRepository } from '@/services/DataRepository';
 import { audioRepository } from '@/services/AudioRepository';
 import { vault } from '@/lib/vault/vault';
+import { STORAGE_KEYS } from '@/lib/storageKeys';
 import { toast } from 'sonner';
 import type { AppData } from '@/types';
 
@@ -161,6 +162,41 @@ describe('AppDataProvider', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('alert')).toHaveLength(2);
     });
+  });
+
+  it('blocked save: banner offers a download, then Start fresh lifts the block', async () => {
+    localStorage.setItem(STORAGE_KEYS.appData, '{ "garbage": true }');
+    const realSetItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+      if (k === STORAGE_KEYS.appDataCorrupt) throw new DOMException('full', 'QuotaExceededError');
+      realSetItem.call(this, k, v);
+    });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const clearChunks = vi.spyOn(audioRepository, 'clearChunks');
+    vi.mocked(audioRepository.listChunkSessionIds).mockResolvedValue(['wal']);
+
+    const api = await renderProviderAndAwait();
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing you do now is being saved');
+    const startFresh = screen.getByRole('button', { name: 'Start fresh' });
+    expect(startFresh).toBeDisabled();
+    expect(clearChunks).not.toHaveBeenCalled();
+
+    act(() => api.updateClinicianSlice({ ...api.appData.clinician, name: 'typed' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Not saved'), {
+        id: 'save-blocked',
+      }),
+    );
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toBe('{ "garbage": true }');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(click).toHaveBeenCalled();
+    fireEvent.click(startFresh);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEYS.appData)).toContain('typed'));
   });
 
   // ── slice mutations ───────────────────────────────────────────────────────────
@@ -342,7 +378,7 @@ describe('purgeFinalizedAudio', () => {
       { status: 'recording', clips: [{ id: 'rec-clip', createdAt: 1 }] },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).not.toHaveBeenCalled();
   });
@@ -360,34 +396,61 @@ describe('purgeFinalizedAudio', () => {
       },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).toHaveBeenCalledWith('a');
     expect(remove).toHaveBeenCalledWith('b');
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
-  it('purges a finalized session even when finalizedAt is absent (status is the gate)', () => {
-    const remove = vi.fn().mockResolvedValue(undefined);
-    const sessions = [
-      { status: 'finalized', clips: [{ id: 'legacy', createdAt: 1 }] },
+  const DAY = 24 * 60 * 60 * 1000;
+  const anchored = (fields: object) =>
+    [
+      { status: 'finalized', clips: [{ id: 'c', createdAt: 1 }], ...fields },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
-
-    expect(remove).toHaveBeenCalledWith('legacy');
-    expect(remove).toHaveBeenCalledTimes(1);
+  it.each([
+    ['one ms before the period ends', 7 * DAY - 1, 0],
+    ['exactly at the end of the period', 7 * DAY, 1],
+    ['after the period', 8 * DAY, 1],
+  ])('honours the day count: %s', (_label, elapsed, calls) => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    purgeFinalizedAudio(
+      anchored({ finalizedAt: 1000, updatedAt: 1 }),
+      { remove },
+      7,
+      1000 + elapsed,
+    );
+    expect(remove).toHaveBeenCalledTimes(calls);
   });
+
+  it('falls back to updatedAt when finalizedAt is absent', () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const sessions = anchored({ updatedAt: 1000 });
+    purgeFinalizedAudio(sessions, { remove }, 7, 1000 + 7 * DAY - 1);
+    expect(remove).not.toHaveBeenCalled();
+    purgeFinalizedAudio(sessions, { remove }, 7, 1000 + 7 * DAY);
+    expect(remove).toHaveBeenCalledWith('c');
+  });
+
+  it.each([{}, { finalizedAt: NaN, updatedAt: 1 }, { updatedAt: 0 }])(
+    'never deletes without a valid anchor: %o',
+    (fields) => {
+      const remove = vi.fn();
+      purgeFinalizedAudio(anchored(fields), { remove }, 7, 100 * DAY);
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
 
   it('purges only the finalized sessions in a mixed set', () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const sessions = [
-      { status: 'finalized', clips: [{ id: 'fin-a', createdAt: 1 }] },
+      { status: 'finalized', updatedAt: 1, clips: [{ id: 'fin-a', createdAt: 1 }] },
       { status: 'draft', clips: [{ id: 'draft-b', createdAt: 1 }] },
-      { status: 'finalized', clips: [{ id: 'fin-c', createdAt: 1 }] },
+      { status: 'finalized', updatedAt: 1, clips: [{ id: 'fin-c', createdAt: 1 }] },
     ] as unknown as AppData['sessions'];
 
-    purgeFinalizedAudio(sessions, { remove });
+    purgeFinalizedAudio(sessions, { remove }, 7);
 
     expect(remove).toHaveBeenCalledWith('fin-a');
     expect(remove).toHaveBeenCalledWith('fin-c');
@@ -397,7 +460,7 @@ describe('purgeFinalizedAudio', () => {
 
   it('handles an empty sessions array without error', () => {
     const remove = vi.fn();
-    purgeFinalizedAudio([], { remove });
+    purgeFinalizedAudio([], { remove }, 7);
     expect(remove).not.toHaveBeenCalled();
   });
 });

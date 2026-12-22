@@ -26,6 +26,7 @@ export function DemoCompleteModal({ open, onClose }: DemoCompleteModalProps) {
         /* ignore audio errors */
       }
       dataRepository.clearCorruptData();
+      dataRepository.unblockSave();
       localStorage.removeItem(STORAGE_KEYS.pageModes);
       await dataRepository.save(defaultAppData());
       resetAll();

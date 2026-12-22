@@ -50,20 +50,24 @@ function openDb(): Promise<IDBDatabase> {
 async function withStore<T>(
   storeName: string,
   mode: IDBTransactionMode,
-  fn: (store: IDBObjectStore) => IDBRequest<T> | Promise<T>,
+  fn: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
   const db = await openDb();
   return new Promise<T>((resolve, reject) => {
     const tx = db.transaction(storeName, mode);
-    const store = tx.objectStore(storeName);
-    const result = fn(store);
-    if (result instanceof Promise) {
-      result.then(resolve, reject);
-    } else {
-      result.onsuccess = () => resolve(result.result);
-      result.onerror = () => reject(result.error);
+    const request = fn(tx.objectStore(storeName));
+    if (mode === 'readonly') {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      tx.onerror = () => reject(tx.error);
+      return;
     }
-    tx.onerror = () => reject(tx.error);
+    // A write is only durable once the transaction commits: a quota failure can
+    // abort it after the request already succeeded. Callers delete the chunk
+    // backup on resolve, so this must not resolve early. Request errors abort
+    // the transaction too, so `onabort` covers them with `tx.error` populated.
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error ?? new Error('audio storage write was aborted'));
   });
 }
 

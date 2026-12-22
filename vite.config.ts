@@ -92,6 +92,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globIgnores: ['**/*.onnx', '**/*.wasm', '**/ort-wasm-simd-threaded*.mjs'],
         navigateFallback: 'index.html',
+        // Navigations to the Worker (magic links) must not get the cached SPA.
+        navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
             // Never cache AI/transcription API calls

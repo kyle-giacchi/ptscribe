@@ -3,14 +3,21 @@
 // envelope (~4.8 MB) stays safely under this limit.
 export const MAX_OBJECT_BYTES = 5 * 1024 * 1024;
 
+function isQuotaError(e: unknown): boolean {
+  const name = (e as DOMException)?.name;
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED';
+}
+
 function isAvailable(): boolean {
   try {
     const k = '__sl_probe__';
     window.localStorage.setItem(k, '1');
     window.localStorage.removeItem(k);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    // A full store fails the probe but is still readable, and a write to it must
+    // throw rather than be silently dropped.
+    return isQuotaError(e);
   }
 }
 
@@ -41,8 +48,7 @@ export const safeLocalStorage = {
     try {
       window.localStorage.setItem(key, value);
     } catch (e) {
-      const name = (e as DOMException)?.name;
-      if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') {
+      if (isQuotaError(e)) {
         throw new Error('QuotaExceeded: localStorage is full', { cause: e });
       }
       throw e;

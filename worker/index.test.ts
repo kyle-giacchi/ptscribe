@@ -422,13 +422,48 @@ describe('Generate validation', () => {
     expect((await body(res)).code).toBe('MODEL_NOT_ALLOWED');
   });
 
-  it('user prompt over 50_000 chars → 400', async () => {
+  it('user prompt over 150_000 chars → 413 PAYLOAD_TOO_LARGE, not retryable', async () => {
     const res = await postGenerate({
       model: 'claude-sonnet-4-6',
       system: 's',
-      user: 'x'.repeat(50_001),
+      user: 'x'.repeat(150_001),
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(413);
+    expect(await body(res)).toMatchObject({ code: 'PAYLOAD_TOO_LARGE', retryable: false });
+  });
+
+  it('user prompt of exactly 150_000 chars is accepted', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'note' }] })),
+      ),
+    );
+    const res = await postGenerate({
+      model: 'claude-sonnet-4-6',
+      system: 's',
+      user: 'x'.repeat(150_000),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('daily-counter KV put throwing does not fail the call', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'note' }] })),
+      ),
+    );
+    const put = vi.fn(async () => {
+      throw new Error('KV PUT failed: 429 Too Many Requests');
+    });
+    const res = await postGenerate(
+      { model: 'claude-sonnet-4-6', system: 's', user: 'u' },
+      makeEnv({ DEMO_MODE: 'true', RATE_LIMIT: { get: async () => null, put } }),
+    );
+    expect(put).toHaveBeenCalled();
+    expect(res.status).toBe(200);
   });
 
   it('happy path → 200 {text}; system block carries cache_control by default', async () => {
@@ -498,6 +533,21 @@ describe('Model proxy SSRF guards (GET /api/model/*)', () => {
     const res = await getModel('/api/model/Xenova/whisper-tiny.en/config.json', env);
     expect(res.status).toBe(200);
     expect(env.MODELS!.get).not.toHaveBeenCalled();
+  });
+
+  it('the pre-gate limit spares R2 hits but still covers the HF fallback', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const path = '/api/model/Xenova/whisper-tiny.en/config.json';
+    const object = { body: 'model-bytes', writeHttpMetadata: () => {} };
+    const env = (hit: unknown) =>
+      makeEnv({
+        PREGATE_RATE_LIMITER: fakeLimiter(false),
+        MODELS: { get: vi.fn(async () => hit), put: vi.fn() },
+      });
+    expect((await getModel(path, env(object))).status).toBe(200);
+    expect((await getModel(path, env(null))).status).toBe(429);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('R2 miss → HF fallback over 200 MiB → 404', async () => {

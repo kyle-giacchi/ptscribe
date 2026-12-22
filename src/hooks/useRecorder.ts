@@ -40,7 +40,8 @@ export interface UseRecorder {
   durationSec: number;
   blob: Blob | null;
   /** Begin a recording for the given clipId. Resolves to `true` if recording started, `false` if the mic could not be acquired. */
-  start: (clipId: string) => Promise<boolean>;
+  /** `priorSec`: time already recorded in this recording's earlier clips; counts toward the limits. */
+  start: (clipId: string, priorSec?: number) => Promise<boolean>;
   pause: () => void;
   resume: () => void;
   stop: () => Promise<Blob | null>;
@@ -168,6 +169,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
   const accumulatedRef = useRef<number>(0);
+  const priorSecRef = useRef(0);
   const stopResolveRef = useRef<((b: Blob | null) => void) | null>(null);
   const stopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** True while we expect the recorder to be active; guards unexpected-stop detection. */
@@ -268,7 +270,19 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
     detachVisibilityHandler();
   }, [detachVisibilityHandler]);
 
-  useEffect(() => () => teardown(), [teardown]);
+  // False after unmount. Re-armed in the effect body so StrictMode's
+  // mount/unmount/mount leaves it true.
+  const mountedRef = useRef(true);
+  /** Bumped by reset(), so a start() still awaiting the mic knows to give up. */
+  const resetCountRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      teardown();
+    };
+  }, [teardown]);
 
   const tickStart = useCallback(() => {
     startedAtRef.current = Date.now();
@@ -346,7 +360,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
       }
 
       if (!limits) return;
-      const totalMin = total / 60;
+      const totalMin = (priorSecRef.current + total) / 60;
       if (totalMin >= limits.softWarnAtMinutes && !softWarnEmittedRef.current) {
         softWarnEmittedRef.current = true;
         emitEvent({ type: 'softWarn' });
@@ -398,7 +412,6 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
       // stop that's preempted by a heartbeat/visibility teardown before its
       // async onstop fires reports as 'interrupted' instead of the more
       // precise reason — narrow race, upgrade if it's ever observed.
-      emitEvent({ type: 'stopped', reason: micEnded ? 'micDisconnected' : 'interrupted' });
       const chunks = chunksRef.current;
       const mime = currentMimeRef.current;
       if (chunks.length > 0) {
@@ -415,6 +428,9 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
       }
       setStatus('stopped');
       teardown();
+      // Last: the subscriber calls stop() synchronously, which must already see
+      // the final blob — a null there reads as "nothing captured".
+      emitEvent({ type: 'stopped', reason: micEnded ? 'micDisconnected' : 'interrupted' });
     },
     [tickPause, teardown, emitEvent],
   );
@@ -457,13 +473,15 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
   }, [detachVisibilityHandler, finalizeInterrupted, emitEvent]);
 
   const start = useCallback(
-    async (clipId: string) => {
+    async (clipId: string, priorSec = 0) => {
       setError(null);
       if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
         setError('Microphone access is not available in this browser.');
         setStatus('error');
         return false;
       }
+      const resetCount = resetCountRef.current;
+      const abandoned = () => !mountedRef.current || resetCountRef.current !== resetCount;
       try {
         // Drop any chunks left over from a prior interrupted recording for this
         // clipId — otherwise crash-recovery on next mount would replay stale audio.
@@ -471,11 +489,18 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
           /* best-effort; recording can still proceed */
         });
 
+        if (abandoned()) return false; // don't prompt for a mic nobody is waiting for
+
         const preferredId = inputDeviceIdRef.current;
         const audioConstraints: MediaTrackConstraints | true = preferredId
           ? { deviceId: { ideal: preferredId } }
           : true;
         const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+        // The permission prompt can outlive the page: release the mic at once.
+        if (abandoned()) {
+          for (const track of stream.getTracks()) track.stop();
+          return false;
+        }
         streamRef.current = stream;
 
         // Wire a track-ended listener on every audio track. The 'ended' event fires
@@ -543,6 +568,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
         };
         recorderRef.current = recorder;
         accumulatedRef.current = 0;
+        priorSecRef.current = priorSec;
         setDurationSec(0);
         notifyDuration(0);
         // Must clear alongside `blob` — a stale ref here would let the next clip
@@ -585,6 +611,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
         setStatus('recording');
         return true;
       } catch (e) {
+        if (abandoned()) return false;
         setError((e as Error).message || 'Could not access microphone');
         setStatus('error');
         teardown();
@@ -653,6 +680,7 @@ export function useRecorder(options: UseRecorderOptions = {}): UseRecorder {
   }, [tickPause, teardown]);
 
   const reset = useCallback(() => {
+    resetCountRef.current += 1;
     teardown();
     chunksRef.current = [];
     accumulatedRef.current = 0;

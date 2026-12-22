@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useNotes } from '@/contexts/NotesProvider';
 import { audioRepository } from '@/services/AudioRepository';
 import { noteMatchesInputs } from '@/services/note/staleness';
+import { thawNote, thawSession } from '@/services/note/compaction';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { isDemoMode } from '@/lib/demoMode';
 import { isSettled } from '@/utils/clips';
@@ -248,7 +249,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
 
   // ── Shared guard + internal seams ────────────────────────────────────────
   const { checkActionGuard, recordAction } = useActionGuard();
-  const { removeNote } = useNotes();
+  const { removeNote, updateNote } = useNotes();
   const { exhausted: whisperExhausted } = useWhisperLoading();
 
   // Effective Web Speech state — the whisper gate's override wins over settings.
@@ -267,6 +268,13 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const effectiveTranscript = state.transcript.edited.trim()
     ? state.transcript.edited
     : state.transcript.baseline;
+
+  const busy: 'transcribing' | 'generating' | null =
+    state.generate.phase === 'generating'
+      ? 'generating'
+      : state.transcribe.phase === 'transcribing'
+        ? 'transcribing'
+        : null;
 
   // ── Phase hooks (implementation) ─────────────────────────────────────────
   const capturePhase = useCapturePhase({
@@ -291,6 +299,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const transcriptSource = useTranscriptSource({
     session,
     silencedMergedBlob: capturePhase.silencedMergedBlob,
+    keptTranscript: capturePhase.keptTranscript,
     settings,
     patchSession,
     dispatch,
@@ -312,12 +321,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   });
 
   // Mid-recording clip rotation restarts the recorder directly — no gate.
-  useAutoRotateClip(
-    recorder.status,
-    recorder.getDurationSec,
-    capturePhase.handleFinishedRecording,
-    capturePhase.handleStartRecording,
-  );
+  useAutoRotateClip(recorder.status, recorder.getDurationSec, capturePhase.rotateClip);
 
   // ── Derived values ───────────────────────────────────────────────────────
   const currentModifiers = session?.modifiers ?? EMPTY_MODIFIERS;
@@ -336,11 +340,24 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const noteIsStale = noteHasContent && !inputsUnchanged;
 
   // ── Generate / Finalize (feedback + overwrite + PHI + stale gates) ────────
+  // A stopped take can still be writing the transcript after the mic is off.
+  const { finishing } = capturePhase;
+  const refuseWhileFinishing = useCallback(() => {
+    if (finishing) toast.error('Still finishing the last recording — try again in a moment.');
+    return finishing;
+  }, [finishing]);
+  const runGenerate = useCallback(
+    (...args: Parameters<typeof generatePhase.run>) => {
+      if (!refuseWhileFinishing()) void generatePhase.run(...args);
+    },
+    [refuseWhileFinishing, generatePhase],
+  );
+
   // Last leg once mode + feedback are settled: PHI gate, then run.
   const proceedGenerate = useCallback(
     (mode: 'replace' | 'append', feedback?: string, cloudOverride?: CloudGenerationProvider) => {
       if (settings.session.phiConfirmDismissed) {
-        void generatePhase.run(mode, feedback, cloudOverride);
+        runGenerate(mode, feedback, cloudOverride);
       } else {
         dispatch({
           type: 'gate/open',
@@ -348,7 +365,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
         });
       }
     },
-    [settings.session.phiConfirmDismissed, generatePhase],
+    [settings.session.phiConfirmDismissed, runGenerate],
   );
 
   const generate = useCallback(
@@ -373,11 +390,33 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     // generatePhase.finalize blocks (with a toast) when required sections are
     // empty — only emit the outcome event when it actually finalized.
     const blocked = generatePhase.missingRequiredLabels.length > 0;
+    // Anything still writing the transcript or note would land on top of the
+    // compacted, signed copy.
+    const capturing = recorder.status === 'recording' || recorder.status === 'paused';
+    if (refuseWhileFinishing()) return;
+    if (busy || capturing) {
+      toast.error('Wait for recording, transcription, or generation to finish before finalizing.');
+      return;
+    }
     generatePhase.finalize();
+    // Keep the in-memory document in step with the compacted Session.
+    if (!blocked && effectiveTranscript.trim()) {
+      dispatch({ type: 'transcript/setBaseline', text: effectiveTranscript });
+      dispatch({ type: 'transcript/setEdited', text: '' });
+    }
     if (!blocked && session && patient) {
       emitEvent({ type: 'note/finalized', sessionId: session.id, patientId: patient.id });
     }
-  }, [generatePhase, session, patient, emitEvent]);
+  }, [
+    generatePhase,
+    session,
+    patient,
+    emitEvent,
+    busy,
+    recorder.status,
+    refuseWhileFinishing,
+    effectiveTranscript,
+  ]);
 
   const finalize = useCallback(() => {
     if (noteIsStale) {
@@ -387,8 +426,21 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     doFinalize();
   }, [noteIsStale, doFinalize]);
 
+  // Recording, upload, and Improve can rewrite the transcript without a
+  // Re-open, so protect the single kept copy first.
+  const thawIfFinalized = useCallback(() => {
+    if (session?.finalizedAt === undefined) return;
+    patchSession(thawSession(session));
+    if (note) updateNote(note.id, thawNote(note, session.transcript));
+  }, [session, note, patchSession, updateNote]);
+  const thawRef = useRef(thawIfFinalized);
+  useEffect(() => {
+    thawRef.current = thawIfFinalized;
+  });
+
   // ── Recording (record-warn gate, then whisper gate) ──────────────────────
   const beginRecording = useCallback(() => {
+    thawRef.current();
     const provider = state.providerOverride ?? settings.ai.transcription.provider;
     if (provider === 'local' && whisperExhausted) {
       dispatch({ type: 'gate/open', gate: { kind: 'whisper-unavailable' } });
@@ -452,12 +504,14 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       toast.error('Stop recording before resetting the session.');
       return;
     }
+    if (refuseWhileFinishing()) return;
     dispatch({ type: 'gate/open', gate: { kind: 'reset-confirm' } });
-  }, [recorder.status]);
+  }, [recorder.status, refuseWhileFinishing]);
 
   const doResetSession = useCallback(async () => {
     const current = sessionRef.current;
-    if (!current) return;
+    // Re-checked here: an auto-stop can start a finish while the confirm is open.
+    if (!current || captureRef.current.finishing) return;
     await Promise.allSettled(current.clips.map((c) => audioRepository.remove(c.id)));
     if (current.noteId) removeNote(current.noteId);
     patchSession({
@@ -495,7 +549,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       if (gate.kind === 'phi-confirm' && resolution.kind === 'phi-confirm') {
         if (resolution.outcome === 'confirm') {
           if (resolution.dontShowAgain) persistPhiConfirmDismissed();
-          void generatePhase.run(gate.intent.mode, gate.intent.feedback, gate.intent.cloudOverride);
+          runGenerate(gate.intent.mode, gate.intent.feedback, gate.intent.cloudOverride);
         }
       } else if (resolution.kind === 'stale-finalize') {
         // A stale note by definition has content and diverged inputs — regenerate
@@ -525,7 +579,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     },
     [
       persistPhiConfirmDismissed,
-      generatePhase,
+      runGenerate,
       proceedGenerate,
       beginRecording,
       doFinalize,
@@ -540,6 +594,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
   const t2Phase = transcriptSource.backgroundT2.phase;
 
   const uploadAudio = useCallback(async (file: File) => {
+    thawRef.current();
     dispatch({ type: 'uploadFlow/begin' });
     dispatch({ type: 'view/setTab', tab: 'record' });
     const clipId = await captureRef.current.handleUploadAudio(file);
@@ -670,7 +725,10 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       revertEdits,
       applyScrub,
       logScrubFailure,
-      improveWithAI: () => transcriptSource.runT3(),
+      improveWithAI: () => {
+        thawIfFinalized();
+        return transcriptSource.runT3();
+      },
       revertToLocal: transcriptSource.revertToLocal,
       clearTranscribeAiError: transcriptSource.clearTranscribeAiError,
       copyTranscript,
@@ -701,6 +759,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       applyScrub,
       logScrubFailure,
       transcriptSource,
+      thawIfFinalized,
       copyTranscript,
       generate,
       finalize,
@@ -713,12 +772,8 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
     ],
   );
 
-  const busy: 'transcribing' | 'generating' | null =
-    state.generate.phase === 'generating'
-      ? 'generating'
-      : state.transcribe.phase === 'transcribing'
-        ? 'transcribing'
-        : null;
+  // Finalize compaction drops t3Transcript; the tier still records the cloud pass.
+  const hasCloudResult = !!session?.t3Transcript || session?.activeTranscriptTier === 't3';
 
   const selectors = useMemo<SessionMachineSelectors>(
     () => ({
@@ -739,8 +794,8 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       sortedClips,
       totalDurationSec: sortedClips.reduce((sum, c) => sum + (c.durationSec ?? 0), 0),
       hasT2Transcript: !!session?.t2Transcript,
-      hasT3Transcript: !!session?.t3Transcript,
-      canImproveWithAI: !session?.t3Transcript,
+      hasT3Transcript: hasCloudResult,
+      canImproveWithAI: !hasCloudResult,
       cloudDisabledReason: isDemoMode()
         ? 'Cloud transcription is disabled in demo mode.'
         : transcribeUsed >= MAX_TRANSCRIBES_PER_SESSION
@@ -768,7 +823,7 @@ export function useSessionMachine(params: UseSessionMachineParams): SessionMachi
       generatePhase.missingRequiredLabels,
       note,
       session?.t2Transcript,
-      session?.t3Transcript,
+      hasCloudResult,
       currentModifiers,
     ],
   );

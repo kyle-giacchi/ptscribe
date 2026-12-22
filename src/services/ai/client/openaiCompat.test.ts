@@ -114,3 +114,13 @@ describe('testConnection', () => {
     expect(result.error?.kind).toBe('unreachable');
   });
 });
+
+describe('callOpenAiCompat truncation', () => {
+  it('reports finish_reason "length" as output_truncated, even with no text, without retrying', async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(200, { choices: [{ finish_reason: 'length', message: { content: '' } }] }),
+    );
+    await expect(callOpenAiCompat(baseArgs)).rejects.toMatchObject({ kind: 'output_truncated' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});

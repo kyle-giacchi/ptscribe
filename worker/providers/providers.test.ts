@@ -144,14 +144,15 @@ describe('google adapter', () => {
   it('builds generateContent with the key as a query param and systemInstruction', () => {
     const req = g.buildRequest({
       ...baseInput,
-      model: 'gemini-2.5-pro',
+      model: 'gemini-3.8-flash',
       modifierBlock: 'be brief',
     });
-    expect(req.url).toContain('/models/gemini-2.5-pro:generateContent?key=KEY123456');
+    expect(req.url).toContain('/models/gemini-3.8-flash:generateContent?key=KEY123456');
     const body = JSON.parse(req.body);
     expect(body.systemInstruction.parts[0].text).toBe('You are a scribe.\n\nbe brief');
     expect(body.contents[0].parts[0].text).toBe('visit transcript');
-    expect(body.generationConfig.maxOutputTokens).toBe(2048);
+    expect(body.generationConfig.maxOutputTokens).toBe(8192);
+    expect(body.generationConfig).not.toHaveProperty('temperature');
   });
 
   it('extractText joins candidate parts (empty when blocked)', () => {
@@ -166,5 +167,40 @@ describe('google adapter', () => {
     const f = stubFetchStatus(403);
     expect(await g.validateKey('k')).toEqual({ ok: false, reason: 'invalid_key' });
     expect(f.mock.calls[0][0]).toContain('/v1beta/models?key=k');
+  });
+});
+
+describe('anthropic temperature', () => {
+  it('is omitted only for models that reject it', () => {
+    const body = (model: string) =>
+      JSON.parse(getProvider('anthropic')!.buildRequest({ ...baseInput, model }).body);
+    expect(body('claude-opus-4-7')).not.toHaveProperty('temperature');
+    expect(body('claude-sonnet-4-6').temperature).toBe(0.2);
+  });
+});
+
+describe('output cap and truncation', () => {
+  it('defaults every adapter to 8192 output tokens', () => {
+    const body = (id: string) => JSON.parse(getProvider(id)!.buildRequest(baseInput).body);
+    expect(body('anthropic').max_tokens).toBe(8192);
+    expect(body('openai').max_tokens).toBe(8192);
+    expect(body('google').generationConfig.maxOutputTokens).toBe(8192);
+  });
+
+  it.each([
+    ['anthropic', { stop_reason: 'max_tokens' }, { stop_reason: 'end_turn' }],
+    [
+      'openai',
+      { choices: [{ finish_reason: 'length' }] },
+      { choices: [{ finish_reason: 'stop' }] },
+    ],
+    [
+      'google',
+      { candidates: [{ finishReason: 'MAX_TOKENS' }] },
+      { candidates: [{ finishReason: 'STOP' }] },
+    ],
+  ])('%s detects a reply cut at the cap', (id, cut, done) => {
+    expect(getProvider(id)!.isTruncated(cut)).toBe(true);
+    expect(getProvider(id)!.isTruncated(done)).toBe(false);
   });
 });

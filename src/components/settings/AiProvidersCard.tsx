@@ -3,7 +3,7 @@ import { Field, TextInput, Select } from '@/components/ui/Field';
 import { Eyebrow, SurfaceCard, SegmentedControl } from '@/components/design';
 import { HipaaDisclosure } from '@/components/disclosures/HipaaDisclosure';
 import { useSettings } from '@/contexts/SettingsProvider';
-import { useProviderCatalog, defaultModelFor } from '@/services/ai/providerCatalog';
+import { useProviderCatalog, currentModelId, defaultModelFor } from '@/services/ai/providerCatalog';
 import { getUserKeys, type KeyProvider, type KeyStatus } from '@/services/ai/keysClient';
 import { useUsableKey } from '@/hooks/useUsableKey';
 import { ProviderKeyCard } from './ProviderKeyCard';
@@ -237,7 +237,7 @@ export function AiProvidersCard() {
             <>
               <Field label="Model" className="max-w-sm">
                 <Select
-                  value={settings.ai.generation.model}
+                  value={currentModelId(settings.ai.generation.model)}
                   onChange={(e) =>
                     updateAi({
                       generation: { ...settings.ai.generation, model: e.target.value },

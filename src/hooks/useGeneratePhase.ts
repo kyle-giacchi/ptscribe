@@ -3,13 +3,14 @@ import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { useNotes } from '@/contexts/NotesProvider';
 import { generateNote } from '@/services/ai/generate';
+import { compactNote, compactSession, thawNote, thawSession } from '@/services/note/compaction';
 import { AiCallError, friendlyAiError } from '@/services/ai/errors';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { runAiCall } from './ai/runAiCall';
 import type { useActionGuard } from './useActionGuard';
 import type { SessionMachineAction } from './sessionMachine/types';
 import { MAX_GENERATES_PER_SESSION, isSelfHostedProvider } from '@/types';
-import { defaultModelFor } from '@/services/ai/providerCatalog';
+import { currentModelId, defaultModelFor } from '@/services/ai/providerCatalog';
 import type {
   CloudGenerationProvider,
   Note,
@@ -153,7 +154,7 @@ export function useGeneratePhase({
         }
         const genModel = cloudOverride
           ? defaultModelFor(cloudOverride)
-          : (endpoint?.model ?? settings.ai.generation.model);
+          : (endpoint?.model ?? currentModelId(settings.ai.generation.model));
 
         // Lifetime cap is session-backed (persisted) so it survives reload, Revert,
         // and Unlock — mirrors the cloud-transcribe cap in useTranscriptSource.
@@ -213,6 +214,7 @@ export function useGeneratePhase({
                 format: template.format,
                 modifiers: modifierSnapshot,
                 generatedFromTranscript: transcriptSnapshot,
+                generatedFromTranscriptHash: undefined,
               });
             } else {
               ensureNote(result.sections, {
@@ -380,19 +382,23 @@ export function useGeneratePhase({
       return;
     }
     const target = ensureNote();
-    finalizeNote(target.id);
+    finalizeNote(target.id, compactNote(target, transcript));
     // finalizedAt anchors finalize-gated audio retention (CONTEXT.md §Audio retention).
-    patchSession({ status: 'finalized', finalizedAt: Date.now() });
+    patchSession({
+      ...compactSession(session!, transcript),
+      status: 'finalized',
+      finalizedAt: Date.now(),
+    });
     toast.success('Note finalized');
-  }, [missingRequiredLabels, ensureNote, finalizeNote, patchSession]);
+  }, [missingRequiredLabels, ensureNote, finalizeNote, patchSession, session, transcript]);
 
   const unfinalize = useCallback(() => {
     if (!note) return;
-    unfinalizeNote(note.id);
+    unfinalizeNote(note.id, thawNote(note, session?.transcript));
     // Re-opening clears the finalize anchor so retention does not purge a session
     // that is active again. Re-finalizing re-stamps finalizedAt.
-    patchSession({ status: 'ready', finalizedAt: undefined });
-  }, [note, unfinalizeNote, patchSession]);
+    patchSession({ ...(session && thawSession(session)), status: 'ready', finalizedAt: undefined });
+  }, [note, session, unfinalizeNote, patchSession]);
 
   const copyMarkdown = useCallback((markdown: string) => {
     navigator.clipboard.writeText(markdown).then(

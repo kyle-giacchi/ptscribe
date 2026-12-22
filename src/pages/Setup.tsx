@@ -10,7 +10,7 @@ import { Eyebrow, PtButton, SurfaceCard, SegmentedControl } from '@/components/d
 import { HipaaDisclosure } from '@/components/disclosures/HipaaDisclosure';
 import { ProviderKeyCard } from '@/components/settings/ProviderKeyCard';
 import { useUsableKey } from '@/hooks/useUsableKey';
-import { useProviderCatalog, defaultModelFor } from '@/services/ai/providerCatalog';
+import { useProviderCatalog, currentModelId, defaultModelFor } from '@/services/ai/providerCatalog';
 import { isDemoMode } from '@/lib/demoMode';
 import type { KeyProvider, KeyStatus } from '@/services/ai/keysClient';
 import { duration, ease } from '@/lib/motion';
@@ -471,7 +471,7 @@ function ConnectKeyStep({ onNext }: { onNext: () => void }) {
             </Field>
             <Field label="Model" className="max-w-sm">
               <Select
-                value={settings.ai.generation.model}
+                value={currentModelId(settings.ai.generation.model)}
                 onChange={(e) =>
                   updateAi({ generation: { ...settings.ai.generation, model: e.target.value } })
                 }

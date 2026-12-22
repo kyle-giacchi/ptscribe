@@ -59,6 +59,7 @@ interface CapturePhaseResult {
   uploadStatus: UploadStatus;
   handleStartRecording: () => Promise<void>;
   handleFinishedRecording: () => Promise<void>;
+  rotateClip: () => Promise<void>;
   handlePauseResume: () => void;
   handleStopAndFinish: () => void;
   handleUploadAudio: (file: File) => Promise<string | null>;
@@ -66,6 +67,10 @@ interface CapturePhaseResult {
   /** Runs the Capture-end pipeline and applies its result. Never navigates. */
   endCapture: () => Promise<void>;
   silencedMergedBlob: Blob | null;
+  /** Text whose audio is gone, so a re-transcription must keep it. '' when all audio loaded. */
+  keptTranscript: string;
+  /** A stopped take is still being saved or compiled into the transcript. */
+  finishing: boolean;
   reset: () => void;
 }
 
@@ -89,6 +94,7 @@ export function useCapturePhase({
   const [backgrounded, setBackgrounded] = useState(false);
   const [whisperBubbles, setWhisperBubbles] = useState<string[]>([]);
   const [silencedMergedBlob, setSilencedMergedBlob] = useState<Blob | null>(null);
+  const [keptTranscript, setKeptTranscript] = useState('');
 
   // Always-current ref so the live-transcript callback reads the latest duration.
   // Read from the recorder's live-duration store (updated every tick) rather than
@@ -119,6 +125,33 @@ export function useCapturePhase({
 
   // Prevents concurrent saves for the same clipId from corrupting each other mid-encryption.
   const isSavingRef = useRef<Set<string>>(new Set());
+
+  // The in-progress finish. Its transcript drain can take minutes after the mic
+  // is off, so a second Stop or a new recording can arrive while it runs.
+  const finishingRef = useRef<Promise<void> | null>(null);
+  // Reactive view of the same work, held through Capture-end. A count, because
+  // the Stop path and the finish it wraps overlap.
+  const [pendingFinishes, setPendingFinishes] = useState(0);
+  const trackFinish = (work: Promise<void>): Promise<void> => {
+    setPendingFinishes((n) => n + 1);
+    return work.finally(() => setPendingFinishes((n) => n - 1));
+  };
+
+  // Set while a long recording is being split into its next clip.
+  const rotatingRef = useRef(false);
+  // Stop was pressed mid-rotation; the rotation carries it out.
+  const stopRequestedRef = useRef(false);
+  // Seconds already recorded in this recording's earlier, rotated-out clips.
+  const rotatedSecRef = useRef(0);
+
+  // False once the page is left (re-armed for StrictMode's double mount).
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // The clip-mutation replay from the last handleFinishedRecording, consumed
   // once by the endCapture that follows it. Reset to identity after each use so
@@ -173,7 +206,17 @@ export function useCapturePhase({
   async function handleStartRecording() {
     dispatch({ type: 'error/set', message: null });
     if (!session) return;
+    // The finishing take still owns the live transcriber and activeClipIdRef.
+    if (finishingRef.current || rotatingRef.current) {
+      toast.info('Still finishing the last recording — try again in a moment.');
+      return;
+    }
+    rotatedSecRef.current = 0;
+    await startClip();
+  }
 
+  /** Opens a new clip and starts the mic on it. False = the mic did not start. */
+  async function startClip(): Promise<boolean> {
     const clipId = crypto.randomUUID();
     const now = Date.now();
     activeClipIdRef.current = clipId;
@@ -197,21 +240,55 @@ export function useCapturePhase({
     // preview pipeline so no chunks are sent to the (possibly unavailable) worker.
     recorder.onChunk.current = transcriptionProviderOverride === 'none' ? null : live.push;
 
-    const ok = await recorder.start(clipId);
+    const ok = await recorder.start(clipId, rotatedSecRef.current);
     if (!ok) {
       activeClipIdRef.current = null;
       patchClips((clips) => clips.filter((c) => c.id !== clipId));
       patchSession({ status: 'draft' });
-      toast.error(
-        'Could not access microphone. Check that microphone permission is granted in your browser settings.',
-      );
-      return;
+      if (mountedRef.current) {
+        toast.error(
+          'Could not access microphone. Check that microphone permission is granted in your browser settings.',
+        );
+      }
+      return false;
     }
 
     if (webSpeechEnabled && webSpeech.supported) {
       webSpeech.reset();
       webSpeech.start(() => durationSecRef.current);
     }
+    return true;
+  }
+
+  /** Splits a long recording: saves the current clip and carries on in a new one. */
+  async function rotateClip(): Promise<void> {
+    if (finishingRef.current || rotatingRef.current) return;
+    // Tracked as one finish, so finalize and reset stay blocked between clips.
+    await trackFinish(splitRecording());
+  }
+
+  async function splitRecording(): Promise<void> {
+    rotatingRef.current = true;
+    stopRequestedRef.current = false;
+    let recording: boolean;
+    try {
+      // Skips the transcript drain: it can take minutes, all of them unrecorded.
+      await handleFinishedRecording({ drain: false });
+      rotatedSecRef.current += recorder.getDurationSec();
+      if (!mountedRef.current) return;
+      recording = !stopRequestedRef.current && (await startClip());
+    } finally {
+      rotatingRef.current = false;
+    }
+    if (!mountedRef.current) return;
+    if (recording && !stopRequestedRef.current) {
+      toast.info('Started a new clip — long sessions are split automatically for transcription.');
+      return;
+    }
+    // Stop was pressed, or the mic did not come back: wrap up what was recorded.
+    if (recording) await handleFinishedRecordingRef.current();
+    await endCaptureRef.current();
+    dispatch({ type: 'view/setTab', tab: 'review' });
   }
 
   async function handlePauseResumeAsync() {
@@ -243,7 +320,16 @@ export function useCapturePhase({
     void handlePauseResumeAsync();
   }
 
-  async function handleFinishedRecording(): Promise<void> {
+  function handleFinishedRecording(opts?: { drain: boolean }): Promise<void> {
+    finishingRef.current ??= trackFinish(
+      finishRecording(opts?.drain ?? true).finally(() => {
+        finishingRef.current = null;
+      }),
+    );
+    return finishingRef.current;
+  }
+
+  async function finishRecording(drain: boolean): Promise<void> {
     // Every clip mutation below goes through `stage`, which both persists it and
     // records it into `stagedClipsRef` so the Capture-end pass that follows can
     // work from a clip list that is current *now*, rather than deferring a frame
@@ -265,86 +351,82 @@ export function useCapturePhase({
     if (!session) return;
     const clipId = activeClipIdRef.current;
 
-    // Stop accepting new chunks immediately, then drain any in-flight Whisper
-    // work so the last spoken segment's transcription lands before we clear clipId.
+    // Mic off first: draining the live transcript can take minutes, and nothing
+    // said after Stop may be recorded. activeClipIdRef stays set until the drain
+    // is done, because the transcriber writes t1Transcript through it.
     recorder.onChunk.current = null;
-    const whisperT1 = await live.flush();
+    const stopped = recorder.stop();
+    webSpeech.stop();
+    const flushed = drain ? live.flush() : null;
 
-    activeClipIdRef.current = null;
-
-    const finalBlob = await recorder.stop();
+    const finalBlob = await stopped;
     // Read the live store snapshot — `stop()` has committed the final paused
     // value to it synchronously, and unlike `recorder.durationSec` state it is
     // not subject to the async render commit.
     const durationSec = recorder.getDurationSec();
-    webSpeech.stop();
 
-    if (clipId) {
-      if (finalBlob) {
-        if (navigator?.storage?.estimate) {
-          try {
-            const est = await navigator.storage.estimate();
-            const available = (est.quota ?? 0) - (est.usage ?? 0);
-            if (available > 0 && finalBlob.size > available * 0.9) {
-              stageClip(clipId, {
-                status: 'failed',
-                errorMessage: 'Not enough device storage to save this recording.',
-              });
-              return;
-            }
-            if (available > 0 && finalBlob.size > available * 0.8) {
-              addNotification(
-                'warning',
-                'Device storage is low — this recording may not save completely.',
-              );
-            }
-          } catch {
-            /* Estimate unavailable — proceed with save. */
-          }
-        }
-        if (isSavingRef.current.has(clipId)) {
-          if (import.meta.env.DEV) {
-            console.warn(`[useCapturePhase] Skipping duplicate save for clip ${clipId}`);
-          }
-          return;
-        }
-        isSavingRef.current.add(clipId);
+    // Save before waiting on the transcript, so closing the tab during a slow
+    // drain doesn't lose the consolidated audio. False = not saved; the chunks
+    // stay behind for useAudioRecovery.
+    const saveClip = async (id: string): Promise<boolean> => {
+      if (!finalBlob) {
         try {
-          await audioRepository.save(clipId, finalBlob);
-        } catch (e) {
-          dispatch({
-            type: 'error/set',
-            message: `Could not save audio: ${(e as Error).message}`,
-          });
-          stageClip(clipId, {
-            status: 'failed',
-            errorMessage: (e as Error).message,
-          });
-          return;
-        } finally {
-          isSavingRef.current.delete(clipId);
-        }
-        audioRepository.clearChunks(clipId).catch((e) => {
-          if (import.meta.env.DEV) {
-            console.warn('[useCapturePhase] clearChunks failed:', e);
-          }
-        });
-        stageClip(clipId, { status: 'ready', durationSec });
-      } else {
-        try {
-          await audioRepository.remove(clipId);
+          await audioRepository.remove(id);
         } catch {
           /* ignore */
         }
-        stage((clips) => clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })));
+        stage((clips) => clips.filter((c) => c.id !== id).map((c, i) => ({ ...c, index: i })));
+        return true;
       }
-    }
+      if (navigator?.storage?.estimate) {
+        try {
+          const est = await navigator.storage.estimate();
+          const available = (est.quota ?? 0) - (est.usage ?? 0);
+          if (available > 0 && finalBlob.size > available * 0.9) {
+            stageClip(id, {
+              status: 'failed',
+              errorMessage: 'Not enough device storage to save this recording.',
+            });
+            return false;
+          }
+          if (available > 0 && finalBlob.size > available * 0.8) {
+            addNotification(
+              'warning',
+              'Device storage is low — this recording may not save completely.',
+            );
+          }
+        } catch {
+          /* Estimate unavailable — proceed with save. */
+        }
+      }
+      try {
+        await audioRepository.save(id, finalBlob);
+      } catch (e) {
+        dispatch({ type: 'error/set', message: `Could not save audio: ${(e as Error).message}` });
+        stageClip(id, { status: 'failed', errorMessage: (e as Error).message });
+        return false;
+      }
+      audioRepository.clearChunks(id).catch((e) => {
+        if (import.meta.env.DEV) {
+          console.warn('[useCapturePhase] clearChunks failed:', e);
+        }
+      });
+      stageClip(id, { status: 'ready', durationSec });
+      return true;
+    };
+
+    const saved = clipId ? await saveClip(clipId) : true;
+    // Undrained, the chunk still in flight lands in the next clip's preview text.
+    const whisperT1 = flushed ? await flushed : live.text();
+    activeClipIdRef.current = null;
+    if (!saved) return;
 
     const webSpeechT1 = webSpeechEnabled && clipId ? webSpeech.accumulatedText.trim() : '';
     const currentClipT1 = webSpeechT1 || whisperT1;
 
-    if (webSpeechEnabled && clipId && webSpeechT1) {
-      stageClip(clipId, { t1Transcript: webSpeechT1 });
+    // Staged so the Capture-end pass sees text that landed after the last render.
+    if (clipId && currentClipT1) {
+      stageClip(clipId, { t1Transcript: currentClipT1 });
     }
     webSpeech.reset();
     live.reset();
@@ -363,12 +445,19 @@ export function useCapturePhase({
 
   function reset() {
     setSilencedMergedBlob(null);
+    setKeptTranscript('');
   }
 
   function handleStopAndFinish() {
+    if (rotatingRef.current) {
+      stopRequestedRef.current = true;
+      return;
+    }
+    // A repeat Stop must not run Capture-end a second time.
+    if (finishingRef.current) return;
     // Navigation is the caller's (useSessionMachine.stopAndFinish already
     // dispatches view/setTab), so this only runs the pipeline.
-    void handleFinishedRecording().then(() => endCaptureRef.current());
+    void trackFinish(handleFinishedRecording().then(() => endCaptureRef.current()));
   }
 
   // ── Audio upload ─────────────────────────────────────────────────────────
@@ -538,6 +627,14 @@ export function useCapturePhase({
       // regression used to be invisible here, showing up only as a slow T2.
       console.warn(`[useCapturePhase] silence trim failed for ${result.trimFailures} clip(s)`);
     }
+    // Audio already purged can't be transcribed again: its text must outlive T2/T3.
+    // The first capture wins, so a further take in this visit isn't doubled.
+    // shortcut: after a reload, text of a still-loadable clip can repeat; split text per clip if it matters.
+    setKeptTranscript((kept) =>
+      result.droppedClips === 0
+        ? ''
+        : kept || session?.editedTranscript?.trim() || session?.transcript?.trim() || '',
+    );
     // Setting the blob is what starts T2 (useBackgroundTranscription keys off it).
     if (result.silenced) setSilencedMergedBlob(result.silenced);
 
@@ -595,13 +692,15 @@ export function useCapturePhase({
           // When the hard cap or idle auto-stop fires, the MediaRecorder stops
           // itself internally — handleFinishedRecording is never called by user
           // action, so the clip would stay 'pending' and never reach IDB.
-          if (e.reason !== 'manual') {
-            void handleFinishedRecordingRef.current().then(async () => {
-              await endCaptureRef.current();
-              // Manual stop is navigated by useSessionMachine.stopAndFinish; an
-              // auto-stop has no user action behind it, so it navigates here.
-              dispatch({ type: 'view/setTab', tab: 'review' });
-            });
+          if (e.reason !== 'manual' && !finishingRef.current) {
+            void trackFinish(
+              handleFinishedRecordingRef.current().then(async () => {
+                await endCaptureRef.current();
+                // Manual stop is navigated by useSessionMachine.stopAndFinish; an
+                // auto-stop has no user action behind it, so it navigates here.
+                dispatch({ type: 'view/setTab', tab: 'review' });
+              }),
+            );
           }
           break;
       }
@@ -616,12 +715,15 @@ export function useCapturePhase({
     uploadStatus,
     handleStartRecording,
     handleFinishedRecording,
+    rotateClip,
     handlePauseResume,
     handleStopAndFinish,
     handleUploadAudio,
     handleDeleteClip,
     endCapture,
     silencedMergedBlob,
+    keptTranscript,
+    finishing: pendingFinishes > 0,
     reset,
   };
 }

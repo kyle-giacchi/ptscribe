@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { StrictMode } from 'react';
 import { renderHook, act } from '@testing-library/react';
 
 // ── Module mocks ────────────────────────────────────────────────────────────
@@ -149,10 +150,11 @@ afterEach(() => {
 async function startRecording(
   result: { current: ReturnType<typeof useRecorder> },
   clipId = 'clip-1',
+  priorSec?: number,
 ): Promise<boolean> {
   let ok = false;
   await act(async () => {
-    ok = await result.current.start(clipId);
+    ok = await result.current.start(clipId, priorSec);
   });
   // The wake lock is acquired via a fire-and-forget .then(); flush it.
   await act(async () => {});
@@ -198,6 +200,20 @@ describe('useRecorder — start()', () => {
     expect(result.current.status).toBe('error');
     expect(result.current.error).toBe('Permission denied');
     expect(visibilityListenerCount(addSpy, removeSpy)).toBe(0);
+  });
+});
+
+describe('useRecorder — length limit across split clips', () => {
+  it.each([
+    [0, 'recording'],
+    [90 * 60 - 1, 'stopped'],
+  ])('after %i s in earlier clips, 3 s more leaves it %s', async (priorSec, status) => {
+    const { result } = renderHook(() =>
+      useRecorder({ limits: { maxMinutes: 90, softWarnAtMinutes: 60, idleAutoStopMinutes: 0 } }),
+    );
+    await startRecording(result, 'clip-2', priorSec);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(result.current.status).toBe(status);
   });
 });
 
@@ -431,5 +447,64 @@ describe('useRecorder — live-preview segment duration gate', () => {
 
   it('forwards a segment past the floor', async () => {
     expect(await runSegment(1000)).toHaveLength(1);
+  });
+});
+
+describe('useRecorder — left during the permission prompt', () => {
+  /** getUserMedia that stays pending until the returned `allow` is called. */
+  function pendingPrompt() {
+    let allow!: () => void;
+    getUserMedia.mockReturnValue(
+      new Promise((resolve) => {
+        allow = () => resolve(currentStream);
+      }),
+    );
+    return () => allow();
+  }
+
+  it.each(['unmount', 'reset'] as const)(
+    'stops the tracks and records nothing: %s',
+    async (how) => {
+      const allow = pendingPrompt();
+      const { result, unmount } = renderHook(() => useRecorder());
+      let started!: Promise<boolean>;
+      await act(async () => {
+        started = result.current.start('clip-1');
+      });
+
+      act(() => (how === 'unmount' ? unmount() : result.current.reset()));
+      await act(async () => allow());
+
+      expect(await started).toBe(false);
+      expect(currentStream.tracks[0].stop).toHaveBeenCalled();
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+      expect(mockAcquire).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still records under StrictMode’s double mount', async () => {
+    const { result } = renderHook(() => useRecorder(), { wrapper: StrictMode });
+
+    expect(await startRecording(result)).toBe(true);
+  });
+});
+
+describe('useRecorder — interruption event', () => {
+  it('has the final blob available to a subscriber that calls stop() in the handler', async () => {
+    const { result } = renderHook(() => useRecorder());
+    await startRecording(result);
+    const rec = FakeMediaRecorder.instances[0];
+    rec.ondataavailable?.({ data: new Blob(['audio']) });
+    let fromHandler: Promise<Blob | null> | undefined;
+    result.current.subscribeEvents((e) => {
+      if (e.type === 'stopped') fromHandler = result.current.stop();
+    });
+
+    rec.state = 'inactive'; // died silently; the heartbeat notices
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+
+    expect((await fromHandler)?.size).toBe(5);
   });
 });

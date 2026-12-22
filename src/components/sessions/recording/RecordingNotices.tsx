@@ -44,22 +44,6 @@ export function RecordingSizeHint({
   return null;
 }
 
-/**
- * Renders the live elapsed minutes (rounded) by subscribing to the recorder
- * duration store, so the soft-warn banner copy stays current without re-rendering
- * its host. Used inside the soft-warn StatusBanner.
- */
-export function RecordingElapsedMinutes({
-  subscribeDuration,
-  getDurationSec,
-}: {
-  subscribeDuration: (cb: () => void) => () => void;
-  getDurationSec: () => number;
-}) {
-  const durationSec = useSyncExternalStore(subscribeDuration, getDurationSec, getDurationSec);
-  return <>{Math.round(durationSec / 60)}</>;
-}
-
 export function RecordingNotices({
   recorderError,
   webspeechProvider,

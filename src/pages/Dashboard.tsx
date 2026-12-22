@@ -6,6 +6,7 @@ import { useSessions } from '@/contexts/SessionsProvider';
 import { useNotes } from '@/contexts/NotesProvider';
 import { useClinician } from '@/contexts/ClinicianProvider';
 import { useSettings } from '@/contexts/SettingsProvider';
+import { currentModelId } from '@/services/ai/providerCatalog';
 import { AudioCheck } from '@/components/audio/AudioCheck';
 import { Eyebrow, PtButton, StatCard, SurfaceCard } from '@/components/design';
 import { shortLabelForType } from '@/utils/labels';
@@ -421,7 +422,7 @@ function AudioCheckRail() {
     { label: 'Cloud sync', detail: 'Local-only — disabled', ok: false },
     {
       label: 'AI Note Generation',
-      detail: settings.ai.generation.model || 'Not configured',
+      detail: currentModelId(settings.ai.generation.model) || 'Not configured',
       ok: Boolean(settings.ai.generation.model),
     },
   ];

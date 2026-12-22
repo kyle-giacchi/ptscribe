@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import type { Dispatch } from 'react';
 import { toast } from 'sonner';
 import { transcribeWithCloudflare } from '@/services/ai/client/cloudflare';
-import { applyTierWrite, demoteTier } from '@/services/transcript/promoteTier';
+import { applyTierWrite, demoteTier, withKeptTranscript } from '@/services/transcript/promoteTier';
 import { AiCallError, friendlyAiError } from '@/services/ai/errors';
 import { appendAiError } from '@/lib/debug/aiErrorLog';
 import { runAiCall } from './ai/runAiCall';
@@ -18,6 +18,8 @@ import type { Session, Settings } from '@/types';
 export interface UseTranscriptSourceParams {
   session: Session | undefined;
   silencedMergedBlob: Blob | null;
+  /** Text of clips whose audio is gone; goes before every new transcription. */
+  keptTranscript?: string;
   settings: Settings;
   patchSession: (patch: Partial<Session>) => void;
   dispatch: Dispatch<SessionMachineAction>;
@@ -44,6 +46,7 @@ interface TranscriptSourceResult {
 export function useTranscriptSource({
   session,
   silencedMergedBlob,
+  keptTranscript = '',
   settings,
   patchSession,
   dispatch,
@@ -67,6 +70,7 @@ export function useTranscriptSource({
     patchSession,
     setTranscript: setBaseline,
     silencedMergedBlob,
+    keptTranscript,
   });
 
   const runT3 = useCallback(
@@ -140,8 +144,9 @@ export function useTranscriptSource({
           return { result, speedReport };
         },
         onSuccess: ({ result, speedReport }) => {
-          const text = result.text?.trim() ?? '';
-          if (text) {
+          const heard = result.text?.trim() ?? '';
+          if (heard) {
+            const text = withKeptTranscript(keptTranscript, heard);
             setBaseline(text);
             clearEdited();
             // T3 is the top tier — applyTierWrite never blocks it; the fallback
@@ -226,6 +231,7 @@ export function useTranscriptSource({
     [
       session,
       silencedMergedBlob,
+      keptTranscript,
       settings,
       checkActionGuard,
       recordAction,

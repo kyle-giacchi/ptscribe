@@ -47,14 +47,26 @@ const CATALOG: Record<KeyProvider, ProviderDescriptor> = {
     id: 'google',
     label: 'Google',
     models: [
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (recommended)' },
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (fastest)' },
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (recommended)' },
+      { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (fastest)' },
     ],
     consoleUrl: 'https://aistudio.google.com/app/apikey',
     keyHint: 'AIza…',
   },
 };
+
+/** Models dropped from the catalog that saved or synced settings can still name. */
+const RETIRED_MODELS: Record<string, string> = {
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3.6-flash',
+};
+
+/** Resolve a stored model id to one the Worker still accepts. */
+export function currentModelId(id: string): string {
+  return RETIRED_MODELS[id] ?? id;
+}
 
 /** Provider/model catalog. Hook-shaped for the existing call sites. */
 export function useProviderCatalog(): Record<KeyProvider, ProviderDescriptor> {

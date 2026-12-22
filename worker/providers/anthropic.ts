@@ -10,7 +10,7 @@ import type {
   ProviderModelDescriptor,
   ProviderRequest,
 } from './types';
-import { composeSystem, probeValidate } from './shared';
+import { composeSystem, DEFAULT_MAX_OUTPUT_TOKENS, probeValidate } from './shared';
 
 // MODEL CATALOG — confirmed (this is the pre-BYOK ALLOWED_GENERATE_MODELS list),
 // ordered recommended-first.
@@ -19,6 +19,9 @@ const MODELS: ProviderModelDescriptor[] = [
   { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (fastest)' },
   { id: 'claude-opus-4-7', label: 'Claude Opus 4.7 (most capable)' },
 ];
+
+// Claude 4.7 and later reject any temperature but the default with a 400.
+const FIXED_TEMPERATURE_MODELS = new Set(['claude-opus-4-7']);
 
 function buildRequest(input: BuildRequestInput): ProviderRequest {
   const finalSystem = composeSystem(input.system, input.modifierBlock);
@@ -37,8 +40,10 @@ function buildRequest(input: BuildRequestInput): ProviderRequest {
     },
     body: JSON.stringify({
       model: input.model,
-      max_tokens: input.maxTokens ?? 2048,
-      temperature: input.temperature ?? 0.2,
+      max_tokens: input.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      ...(FIXED_TEMPERATURE_MODELS.has(input.model)
+        ? {}
+        : { temperature: input.temperature ?? 0.2 }),
       system: systemBlocks,
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
     }),
@@ -53,6 +58,10 @@ function extractText(json: unknown): string {
     .join('');
 }
 
+function isTruncated(json: unknown): boolean {
+  return (json as { stop_reason?: string }).stop_reason === 'max_tokens';
+}
+
 export const anthropicAdapter: ProviderAdapter = {
   id: 'anthropic',
   label: 'Anthropic',
@@ -62,6 +71,7 @@ export const anthropicAdapter: ProviderAdapter = {
   keyHint: 'sk-ant-…',
   buildRequest,
   extractText,
+  isTruncated,
   validateKey: (apiKey) =>
     probeValidate('https://api.anthropic.com/v1/models', {
       'x-api-key': apiKey,

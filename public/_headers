@@ -1,0 +1,22 @@
+# Security headers for static assets and SPA pages, which never reach the Worker.
+# Keep in step with withSecurityHeaders() in worker/index.ts (worker/securityHeaders.test.ts
+# fails on drift). Lines are capped at 2,000 characters.
+#
+# CSP loosenings:
+#   script-src 'wasm-unsafe-eval'   onnxruntime (Whisper, PII, VAD) and react-pdf compile WASM
+#   style-src 'unsafe-inline'       sonner, tiptap and the landing/settings pages add <style> elements
+#   connect-src https:              self-hosted AI servers on any https host; HuggingFace and its CDN redirects
+#   connect-src http:               self-hosted servers on this machine (see validateEndpointUrl). CSP
+#                                   cannot name [::1]; on HTTPS, upgrade-insecure-requests and mixed-content
+#                                   blocking still keep plain http to loopback only
+#   connect-src data:               react-pdf fetches its inlined layout WASM as a data: URL
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https: http: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), geolocation=(), payment=(), usb=(), bluetooth=(), magnetometer=(), accelerometer=(), gyroscope=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin

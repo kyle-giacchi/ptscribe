@@ -18,8 +18,8 @@ env.allowLocalModels = false;
 
 // Pin onnxruntime's WASM artifacts to our own origin. transformers.js otherwise
 // defaults `wasmPaths` to https://cdn.jsdelivr.net/... (see its backends/onnx.js),
-// which the Worker's CSP `connect-src 'self' https://huggingface.co` blocks in
-// production — and which would be an extra cross-origin surface under COEP. The
+// which the CSP's `script-src 'self'` blocks in production — and which would be
+// an extra cross-origin surface under COEP. The
 // asyncify artifact pair is copied into the build by vite.config.ts from
 // transformers' own nested onnxruntime-web, so the glue .mjs and the .wasm match
 // the version transformers was built against.
@@ -122,6 +122,16 @@ let currentModel = '';
 // download the model twice. All callers await this promise before proceeding.
 let pipelineLoadPromise: Promise<Awaited<ReturnType<typeof pipeline>>> | null = null;
 
+/** Browsers can expose `navigator.gpu` with no usable GPU; only an adapter proves one. */
+async function hasGpuAdapter(): Promise<boolean> {
+  const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  try {
+    return Boolean(await gpu?.requestAdapter());
+  } catch {
+    return false;
+  }
+}
+
 async function getPipeline(
   model: string,
   progressId: number,
@@ -150,7 +160,8 @@ async function getPipeline(
     // immaturity some WebGPU execution providers have; see plan README.
     let device: 'webgpu' | 'wasm' = 'wasm';
     let pipe: Awaited<ReturnType<typeof pipeline>> | null = null;
-    if ('gpu' in navigator) {
+    // Checked first because a failed WebGPU attempt can break the WASM fallback too.
+    if (await hasGpuAdapter()) {
       try {
         pipe = await pipeline('automatic-speech-recognition', model, {
           device: 'webgpu',

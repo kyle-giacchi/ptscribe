@@ -12,6 +12,8 @@ export type AiErrorKind =
   | 'signin_required' // 401 SIGNIN_REQUIRED — not authenticated (BYOK requires a session)
   | 'service_unavailable' // 503 KEY_ENC_UNAVAILABLE — deterministic server misconfig, not a network blip
   | 'demo_disabled' // 403 DEMO_DISABLED — cloud transcription is off in demo mode
+  | 'payload_too_large' // 413 PAYLOAD_TOO_LARGE — transcript (generate) or audio (transcribe)
+  | 'output_truncated' // the reply hit the output-token cap; retrying would pay for the same cut
   // Self-hosted generation (ADR-0011) — direct browser → endpoint fetch, no Worker.
   | 'unreachable' // fetch TypeError: server down, CORS, mixed content, or private-network block
   | 'model_missing'; // 404 — the server is up but doesn't have the configured model
@@ -60,6 +62,9 @@ const CODE_TO_KIND: Record<string, AiErrorKind> = {
   SIGNIN_REQUIRED: 'signin_required',
   KEY_ENC_UNAVAILABLE: 'service_unavailable',
   DEMO_DISABLED: 'demo_disabled',
+  PAYLOAD_TOO_LARGE: 'payload_too_large',
+  OUTPUT_TRUNCATED: 'output_truncated',
+  GENERATION_TIMEOUT: 'timeout',
 };
 
 export function classifyError(code: string | undefined, res: Response): AiErrorKind {
@@ -168,6 +173,29 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
         description: 'Cloud transcription is turned off in this demo. Try the on-device option.',
         action: 'retry',
         actionLabel: 'OK',
+      };
+    case 'payload_too_large':
+      return err.provider === 'nova'
+        ? {
+            title: 'Recording is too large',
+            description:
+              'This audio is over the size limit for cloud transcription. Use a shorter recording.',
+            action: 'shorten',
+            actionLabel: 'Try again',
+          }
+        : {
+            title: 'Transcript is too long',
+            description:
+              'This transcript is over the size limit for note generation. Shorten it, then try again.',
+            action: 'shorten',
+            actionLabel: 'Try again',
+          };
+    case 'output_truncated':
+      return {
+        title: 'The note was cut off',
+        description: `The reply from ${name} hit its length limit before the note was complete. Shorten the transcript or use a template with fewer sections.`,
+        action: 'shorten',
+        actionLabel: 'Try again',
       };
     case 'unreachable':
       return {

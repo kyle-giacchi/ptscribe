@@ -86,4 +86,17 @@ describe('runT3 session-backed cap', () => {
       expect.objectContaining({ cloudTranscribeCount: 1 }),
     );
   });
+
+  it('keeps the text of clips whose audio is gone', async () => {
+    vi.spyOn(demo, 'isDemoMode').mockReturnValue(false);
+    const { transcribeWithCloudflare: transcribe } =
+      await import('@/services/ai/client/cloudflare');
+    (transcribe as Mock).mockResolvedValue({ text: 'new clip' });
+    const params = makeParams({ keptTranscript: 'signed visit' });
+    const { result } = renderHook(() => useTranscriptSource(params));
+    await result.current.runT3();
+    expect(params.patchSession).toHaveBeenCalledWith(
+      expect.objectContaining({ t3Transcript: 'signed visit\n\nnew clip' }),
+    );
+  });
 });

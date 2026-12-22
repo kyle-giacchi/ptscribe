@@ -225,6 +225,8 @@ export const AiErrorEntryKindSchema = z.enum([
   'signin_required',
   'service_unavailable',
   'demo_disabled',
+  'payload_too_large',
+  'output_truncated',
   'unreachable', // self-hosted endpoint didn't answer (down / CORS / mixed content / private-network block)
   'model_missing', // self-hosted endpoint is up but doesn't serve the configured model
 ]);
@@ -377,10 +379,12 @@ export const NoteSchema = z.object({
   editedAfterFinalizedCount: z.number().int().optional(),
   modifiers: SessionModifiersSchema.optional(),
   generatedFromTranscript: z.string().optional(),
+  /** Replaces `generatedFromTranscript` at Finalize when it equals the kept transcript. */
+  generatedFromTranscriptHash: z.string().optional(),
   /**
    * Per-visit exercise log. Never sent to the AI, never part of staleness, and
    * never written into `sections`. Survives regeneration because generation
-   * patches only sections/templateId/format/modifiers/generatedFromTranscript.
+   * patches only sections/templateId/format/modifiers/generatedFromTranscript(Hash).
    */
   activities: NoteActivitiesSchema.optional(),
   createdAt: z.number().int(),

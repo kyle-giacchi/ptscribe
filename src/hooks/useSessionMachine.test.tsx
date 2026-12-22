@@ -55,6 +55,7 @@ vi.mock('sonner', () => ({
 
 import { useSessionMachine, type UseSessionMachineParams } from './useSessionMachine';
 import { generateNote } from '@/services/ai/generate';
+import { hashTranscript } from '@/services/note/staleness';
 import { toast } from 'sonner';
 
 const mockGenerate = vi.mocked(generateNote);
@@ -340,7 +341,7 @@ describe('stale-finalize gate', () => {
       result.current.actions.resolveGate({ kind: 'stale-finalize', outcome: 'finalize-anyway' }),
     );
 
-    expect(h.finalizeNote).toHaveBeenCalledWith('note-1');
+    expect(h.finalizeNote).toHaveBeenCalledWith('note-1', expect.anything());
     expect(params.onEvent).toHaveBeenCalledWith({
       type: 'note/finalized',
       sessionId: 'sess-1',
@@ -370,7 +371,7 @@ describe('stale-finalize gate', () => {
     await act(async () => result.current.actions.finalize());
 
     expect(result.current.state.gate).toBeNull();
-    expect(h.finalizeNote).toHaveBeenCalledWith('note-1');
+    expect(h.finalizeNote).toHaveBeenCalledWith('note-1', expect.anything());
     expect(params.onEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'note/finalized' }),
     );
@@ -648,5 +649,57 @@ describe('transcript document', () => {
     expect(result.current.state.view.tab).toBe('review');
     expect(result.current.state.view.recordingSkipped).toBe(true);
     expect(result.current.selectors.isTranscriptLocked).toBe(false);
+  });
+});
+
+describe('finalize compaction in the machine', () => {
+  it('folds unsaved typing into the transcript with no stale banner', () => {
+    const patchSession = vi.fn();
+    const params = makeParams({ note: makeNote(), patchSession });
+    const { result, rerender } = renderHook((p) => useSessionMachine(p), { initialProps: params });
+    act(() => result.current.actions.editTranscript('typed'));
+    act(() => result.current.actions.finalize());
+    act(() =>
+      result.current.actions.resolveGate({ kind: 'stale-finalize', outcome: 'finalize-anyway' }),
+    );
+
+    const patch = patchSession.mock.calls.at(-1)![0];
+    expect(patch).toMatchObject({ transcript: 'typed', status: 'finalized' });
+    expect(result.current.selectors.effectiveTranscript).toBe('typed');
+    expect(result.current.selectors.hasUserEdits).toBe(false);
+
+    const hashed = makeNote({
+      generatedFromTranscript: undefined,
+      generatedFromTranscriptHash: hashTranscript('typed'),
+    });
+    rerender({ ...params, note: hashed, session: makeSession({ ...patch }) });
+    expect(result.current.selectors.noteIsStale).toBe(false);
+  });
+});
+
+describe('gates while capturing has stopped', () => {
+  it("finalizes despite a stale persisted 'recording' status", () => {
+    const params = makeParams({ note: makeNote(), session: makeSession({ status: 'recording' }) });
+    const { result } = renderHook(() => useSessionMachine(params));
+    act(() => result.current.actions.finalize());
+    expect(h.finalizeNote).toHaveBeenCalled();
+  });
+
+  it('blocks finalize, generate and reset while a stopped take is finishing', async () => {
+    const recorder = makeRecorder({ stop: vi.fn(() => new Promise<Blob | null>(() => {})) });
+    const params = makeParams({
+      recorder,
+      settings: makeSettings({ phiConfirmDismissed: true }),
+    });
+    const { result } = renderHook(() => useSessionMachine(params));
+    await act(async () => result.current.actions.stopAndFinish());
+
+    act(() => result.current.actions.finalize());
+    act(() => result.current.actions.generate());
+    act(() => result.current.actions.requestReset());
+
+    expect(h.finalizeNote).not.toHaveBeenCalled();
+    expect(mockGenerate).not.toHaveBeenCalled();
+    expect(result.current.state.gate).toBeNull();
   });
 });

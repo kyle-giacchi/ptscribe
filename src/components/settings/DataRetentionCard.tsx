@@ -18,12 +18,13 @@ export function DataRetentionCard() {
           }}
         >
           Audio recordings are the largest PHI artifact. Automatically delete clip audio after a set
-          period — transcripts and notes are kept. Applied at next app start.
+          period after a session is finalized — transcripts and notes are kept. Applied at next app
+          start.
         </p>
         <div style={{ maxWidth: 280 }}>
           <Field
             label="Auto-delete audio after"
-            hint="Deletes audio blobs from IndexedDB on next startup. Transcripts and notes are preserved."
+            hint="The period runs from finalizing. Unfinalized sessions keep their audio."
           >
             <Select
               value={String(settings.retention.autoDeleteAudioAfterDays ?? '')}

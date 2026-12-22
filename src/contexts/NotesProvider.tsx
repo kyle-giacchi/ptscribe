@@ -5,8 +5,9 @@ interface NotesContextValue {
   notes: Note[];
   addNote: (note: Note) => void;
   updateNote: (id: string, patch: Partial<Note>) => void;
-  finalizeNote: (id: string) => void;
-  unfinalizeNote: (id: string) => void;
+  /** `patch` rides the same write as the flag flip. */
+  finalizeNote: (id: string, patch?: Partial<Note>) => void;
+  unfinalizeNote: (id: string, patch?: Partial<Note>) => void;
   removeNote: (id: string) => void;
   getNote: (id: string) => Note | undefined;
   forPatient: (patientId: string) => Note[];
@@ -22,8 +23,10 @@ const { Provider, useSlice } = createListSliceContext<Note, NotesContextValue>({
     addNote: m.add,
     updateNote: m.update,
     removeNote: m.remove,
-    finalizeNote: (id) => m.update(id, { finalized: true, finalizedAt: Date.now() }),
-    unfinalizeNote: (id) => m.update(id, { finalized: false, finalizedAt: undefined }),
+    finalizeNote: (id, patch) =>
+      m.update(id, { ...patch, finalized: true, finalizedAt: Date.now() }),
+    unfinalizeNote: (id, patch) =>
+      m.update(id, { ...patch, finalized: false, finalizedAt: undefined }),
     getNote: m.get,
     forPatient: (patientId) =>
       notes.filter((n) => n.patientId === patientId).sort((a, b) => b.createdAt - a.createdAt),

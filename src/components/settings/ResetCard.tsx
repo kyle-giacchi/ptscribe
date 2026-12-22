@@ -23,6 +23,7 @@ export function ResetCard() {
       /* ignore */
     }
     dataRepository.clearCorruptData();
+    dataRepository.unblockSave();
     localStorage.removeItem(STORAGE_KEYS.pageModes);
     // Save fresh data first so there is never a window with no persisted state,
     // then reset in-memory (resetAll no longer calls clear).

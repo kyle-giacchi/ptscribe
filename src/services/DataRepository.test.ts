@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataRepository } from './DataRepository';
 import { defaultAppData } from '@/schemas';
 import { vault } from '@/lib/vault/vault';
@@ -8,7 +8,20 @@ import { STORAGE_KEYS } from '@/lib/storageKeys';
 beforeEach(() => {
   localStorage.clear();
   vault.lock();
+  dataRepository.unblockSave();
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function failQuarantine() {
+  const realSetItem = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+    if (k === STORAGE_KEYS.appDataCorrupt) throw new DOMException('full', 'QuotaExceededError');
+    realSetItem.call(this, k, v);
+  });
+}
 
 describe('DataRepository (vault-aware)', () => {
   it('returns null when nothing is stored', async () => {
@@ -50,6 +63,41 @@ describe('DataRepository (vault-aware)', () => {
   it('returns null on invalid stored data', async () => {
     localStorage.setItem(STORAGE_KEYS.appData, '{ "garbage": true }');
     expect(await dataRepository.load()).toBeNull();
+  });
+
+  it('quarantines a corrupt copy and keeps saving', async () => {
+    localStorage.setItem(STORAGE_KEYS.appData, 'junk');
+    await dataRepository.load();
+    expect(localStorage.getItem(STORAGE_KEYS.appDataCorrupt)).toBe('junk');
+    await dataRepository.save(defaultAppData());
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toContain('"clinician"');
+  });
+
+  it('blocks save when quarantine fails, keeping the original and any older copy', async () => {
+    localStorage.setItem(STORAGE_KEYS.appDataCorrupt, 'older');
+    localStorage.setItem(STORAGE_KEYS.appData, 'junk');
+    failQuarantine();
+    await dataRepository.load();
+    await expect(dataRepository.save(defaultAppData())).rejects.toThrow('save blocked');
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toBe('junk');
+    expect(localStorage.getItem(STORAGE_KEYS.appDataCorrupt)).toBe('older');
+  });
+
+  it.each(['unblockSave', 'clear'] as const)('%s lifts the block', async (method) => {
+    localStorage.setItem(STORAGE_KEYS.appData, 'junk');
+    failQuarantine();
+    await dataRepository.load();
+    dataRepository[method]();
+    await expect(dataRepository.save(defaultAppData())).resolves.toBeUndefined();
+  });
+
+  it('a later successful load lifts the block', async () => {
+    localStorage.setItem(STORAGE_KEYS.appData, 'junk');
+    failQuarantine();
+    await dataRepository.load();
+    localStorage.setItem(STORAGE_KEYS.appData, JSON.stringify(defaultAppData()));
+    await dataRepository.load();
+    expect(dataRepository.isSaveBlocked()).toBe(false);
   });
 
   it('clears stored data', async () => {

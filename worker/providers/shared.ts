@@ -8,6 +8,9 @@ import type { ValidateResult } from './types';
 /** Live key-validation calls are cheap GETs; keep the timeout short. */
 export const VALIDATE_TIMEOUT_MS = 10_000;
 
+/** Default output cap for note generation, shared by every adapter. */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+
 /**
  * Compose the final system prompt from the base system + an optional modifier
  * block. Identical across providers (ported from the original handleGenerate).

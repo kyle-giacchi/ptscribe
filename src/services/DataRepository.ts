@@ -16,12 +16,29 @@ function looksLikeEnvelope(raw: string): boolean {
   }
 }
 
+// appData keys (profile-scoped) holding unreadable data that has no backup copy.
+// save() refuses to overwrite them.
+const blockedKeys = new Set<string>();
+
+export const SAVE_BLOCKED_MESSAGE =
+  'AppData save blocked: saved data is unreadable and could not be backed up';
+
 function quarantineCorrupt(raw: string): void {
   try {
     localStorage.setItem(STORAGE_KEYS.appDataCorrupt, raw);
   } catch {
-    // If we can't quarantine (e.g. quota), just log — don't throw.
+    // Quota etc. The read-back below decides whether a copy exists.
   }
+  // Read back: an older corrupt copy surviving a failed write does not count.
+  if (localStorage.getItem(STORAGE_KEYS.appDataCorrupt) === raw) {
+    blockedKeys.delete(STORAGE_KEYS.appData);
+  } else {
+    blockedKeys.add(STORAGE_KEYS.appData);
+  }
+}
+
+function assertNotBlocked(): void {
+  if (blockedKeys.has(STORAGE_KEYS.appData)) throw new Error(SAVE_BLOCKED_MESSAGE);
 }
 
 /**
@@ -33,7 +50,10 @@ function quarantineCorrupt(raw: string): void {
 export const dataRepository = {
   async load(): Promise<AppData | null> {
     const raw = safeLocalStorage.getItem(STORAGE_KEYS.appData);
-    if (!raw) return null;
+    if (!raw) {
+      blockedKeys.delete(STORAGE_KEYS.appData);
+      return null;
+    }
 
     try {
       let json: string;
@@ -56,6 +76,7 @@ export const dataRepository = {
         quarantineCorrupt(raw);
         return null;
       }
+      blockedKeys.delete(STORAGE_KEYS.appData);
       return result.data;
     } catch (e) {
       if (import.meta.env.DEV) {
@@ -67,6 +88,7 @@ export const dataRepository = {
   },
 
   async save(data: AppData): Promise<void> {
+    assertNotBlocked();
     if (vault.isTwoTabConflict()) {
       throw new Error(
         'vault: open in another tab — save blocked to prevent plaintext overwriting encrypted data',
@@ -81,11 +103,27 @@ export const dataRepository = {
       );
     }
     const out = vault.isUnlocked() ? await vault.encryptUtf8(json) : json;
+    assertNotBlocked(); // a load() may have failed while we were encrypting
     safeLocalStorage.setItem(STORAGE_KEYS.appData, out);
   },
 
   clear(): void {
     safeLocalStorage.removeItem(STORAGE_KEYS.appData);
+    blockedKeys.delete(STORAGE_KEYS.appData);
+  },
+
+  isSaveBlocked(): boolean {
+    return blockedKeys.has(STORAGE_KEYS.appData);
+  },
+
+  /** Only for a deliberate user reset: lets the next save() replace the unreadable original. */
+  unblockSave(): void {
+    blockedKeys.delete(STORAGE_KEYS.appData);
+  },
+
+  /** The stored string exactly as it is (possibly an encrypted envelope), for download. */
+  getRaw(): string | null {
+    return localStorage.getItem(STORAGE_KEYS.appData);
   },
 
   hasCorruptData(): boolean {

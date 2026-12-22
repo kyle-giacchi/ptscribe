@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useGeneratePhase, type UseGeneratePhaseParams } from './useGeneratePhase';
 import type { GenerateNoteResult } from '@/services/ai/generate';
+import { noteMatchesInputs } from '@/services/note/staleness';
 import { MAX_GENERATES_PER_SESSION } from '@/types';
 import type { NoteTemplate, Patient, Session, Settings } from '@/types';
 
@@ -157,7 +158,9 @@ describe('useGeneratePhase — finalize stamps finalizedAt', () => {
 
     act(() => result.current.finalize());
 
-    expect(params.patchSession).toHaveBeenCalledWith({ status: 'finalized', finalizedAt: 777_000 });
+    expect(params.patchSession).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'finalized', finalizedAt: 777_000 }),
+    );
     now.mockRestore();
   });
 
@@ -171,5 +174,95 @@ describe('useGeneratePhase — finalize stamps finalizedAt', () => {
     act(() => result.current.unfinalize());
 
     expect(params.patchSession).toHaveBeenCalledWith({ status: 'ready', finalizedAt: undefined });
+  });
+});
+
+describe('useGeneratePhase — finalize compaction', () => {
+  const clip = {
+    id: 'c1',
+    index: 0,
+    durationSec: 1,
+    status: 'ready' as const,
+    t1Transcript: 'live',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const session = () =>
+    makeSession({
+      transcript: 'machine',
+      t1Transcript: 'live',
+      t2Transcript: 'machine',
+      activeTranscriptTier: 't2',
+      clips: [clip],
+    });
+  const noteFrom = (text: string) => ({
+    id: 'note-1',
+    sessionId: 'sess-1',
+    patientId: 'pat-1',
+    format: 'soap' as const,
+    templateId: 'tpl-1',
+    sections: [{ key: 'subjective', label: 'Subjective', body: 'x' }],
+    finalized: false,
+    generatedFromTranscript: text,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  function finalizeWith(transcript: string, snapshot: string) {
+    const note = noteFrom(snapshot);
+    const params = makeParams({ session: session(), note, transcript });
+    const { result } = renderHook(() => useGeneratePhase(params));
+    act(() => result.current.finalize());
+    return {
+      patch: vi.mocked(params.patchSession).mock.calls[0][0],
+      note: { ...note, ...finalizeNote.mock.calls[0][1] },
+    };
+  }
+
+  it('keeps only the machine text when there are no edits', () => {
+    const { patch, note } = finalizeWith('machine', 'machine');
+    expect(patch).toMatchObject({ transcript: 'machine', activeTranscriptTier: 't2' });
+    expect(JSON.stringify(patch).match(/machine|live/g)).toEqual(['machine']);
+    expect(note.generatedFromTranscript).toBeUndefined();
+    expect(noteMatchesInputs(note, { transcript: 'machine', templateId: 'tpl-1' })).toBe(true);
+    expect(noteMatchesInputs(note, { transcript: 'changed', templateId: 'tpl-1' })).toBe(false);
+  });
+
+  it('keeps the edit overlay when there are edits', () => {
+    const { patch } = finalizeWith('edited', 'edited');
+    expect(patch).toMatchObject({ transcript: 'edited', activeTranscriptTier: 'edited' });
+    expect(patch.editedTranscript).toBeUndefined();
+  });
+
+  it('keeps the snapshot text when the note is stale', () => {
+    const { note } = finalizeWith('machine', 'older');
+    expect(note.generatedFromTranscript).toBe('older');
+    expect(note).not.toHaveProperty('generatedFromTranscriptHash');
+  });
+
+  it('restores the snapshot and a revertible copy on re-open', () => {
+    const { patch, note } = finalizeWith('machine', 'machine');
+    const params = makeParams({ session: { ...session(), ...patch }, note });
+    const { result } = renderHook(() => useGeneratePhase(params));
+    act(() => result.current.unfinalize());
+    expect(params.patchSession).toHaveBeenCalledWith(
+      expect.objectContaining({ t2Transcript: 'machine', status: 'ready' }),
+    );
+    expect(unfinalizeNote).toHaveBeenCalledWith('note-1', {
+      generatedFromTranscript: 'machine',
+      generatedFromTranscriptHash: undefined,
+    });
+  });
+
+  it('regenerate writes fresh text and clears the hash', async () => {
+    const { note } = finalizeWith('machine', 'machine');
+    const params = makeParams({ note, transcript: 'new text' });
+    const { result } = renderHook(() => useGeneratePhase(params));
+    await act(async () => {
+      await result.current.run('replace');
+    });
+    const written = updateNote.mock.calls[0][1];
+    expect(written.generatedFromTranscript).toBe('new text');
+    expect(written).toHaveProperty('generatedFromTranscriptHash', undefined);
   });
 });

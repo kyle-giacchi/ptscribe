@@ -59,6 +59,16 @@ describe('friendlyAiError', () => {
     expect(friendlyAiError(err('signin_required')).action).toBe('signin');
     expect(friendlyAiError(err('provider_limited')).action).toBe('wait');
   });
+  it('words payload_too_large for transcript vs audio', () => {
+    expect(friendlyAiError(err('payload_too_large')).title).toMatch(/Transcript/);
+    expect(friendlyAiError(err('payload_too_large', 'nova')).title).toMatch(/Recording/);
+  });
+  it('maps the new Worker codes', () => {
+    const r = new Response(null, { status: 502 });
+    expect(classifyError('PAYLOAD_TOO_LARGE', r)).toBe('payload_too_large');
+    expect(classifyError('OUTPUT_TRUNCATED', r)).toBe('output_truncated');
+    expect(classifyError('GENERATION_TIMEOUT', r)).toBe('timeout');
+  });
   it('uses refresh action for auth errors', () => {
     expect(friendlyAiError(err('auth')).action).toBe('refresh');
   });
@@ -77,6 +87,8 @@ describe('friendlyAiError', () => {
         'key_rejected',
         'provider_limited',
         'signin_required',
+        'payload_too_large',
+        'output_truncated',
       ] as const
     ).forEach((kind) => {
       const f = friendlyAiError(err(kind));

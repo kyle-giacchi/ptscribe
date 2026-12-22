@@ -14,7 +14,6 @@ import {
   RecordingSizeHint,
   RecordingNotices,
   LiveTranscriptPreview,
-  RecordingElapsedMinutes,
 } from './recording/RecordingNotices';
 import type {
   AdvisoryAction,
@@ -192,13 +191,8 @@ export function RecordingPanel({
 
       {recording && softWarnActive && (
         <StatusBanner icon={<AlertTriangle className="h-3.5 w-3.5" />} color="caution">
-          This take has been recording for{' '}
-          <RecordingElapsedMinutes
-            subscribeDuration={recorder.subscribeDuration}
-            getDurationSec={recorder.getDurationSec}
-          />{' '}
-          min — consider stopping and starting a fresh clip. Auto-stop at{' '}
-          {settings.recordingLimits.maxMinutes} min.
+          Recording for over {settings.recordingLimits.softWarnAtMinutes} min. It stops
+          automatically at {settings.recordingLimits.maxMinutes} min.
         </StatusBanner>
       )}
 

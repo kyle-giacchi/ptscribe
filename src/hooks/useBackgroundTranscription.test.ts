@@ -132,6 +132,24 @@ describe('useBackgroundTranscription — T2 success path', () => {
     );
     expect(setTranscript).toHaveBeenCalledWith('hello world');
   });
+
+  it('keeps the text of clips whose audio is gone', async () => {
+    const patchSession = vi.fn();
+    renderHook(() =>
+      useBackgroundTranscription({
+        session: makeSession(),
+        patchSession,
+        setTranscript: vi.fn(),
+        silencedMergedBlob: makeSilencedBlob(),
+        keptTranscript: 'signed visit',
+      }),
+    );
+    await waitFor(() =>
+      expect(patchSession).toHaveBeenCalledWith(
+        expect.objectContaining({ transcript: 'signed visit\n\nhello world' }),
+      ),
+    );
+  });
 });
 
 describe('useBackgroundTranscription — T3 guard', () => {

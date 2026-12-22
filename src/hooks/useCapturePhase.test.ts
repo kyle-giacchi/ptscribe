@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { audioRepository } from '@/services/AudioRepository';
+import { abortNextPutAfterSuccess } from '@/test/abortNextPut';
+import type { Session, SessionClip, Settings } from '@/types';
+import type { UseRecorder } from './useRecorder';
+
+const h = vi.hoisted(() => ({
+  flush: vi.fn<() => Promise<string>>(),
+  reset: vi.fn(),
+  toastInfo: vi.fn(),
+  captureEnd: vi.fn(),
+}));
+
+vi.mock('@/services/transcript/liveTranscriber', () => ({
+  createLiveTranscriber: () => ({ push: vi.fn(), flush: h.flush, reset: h.reset, text: () => '' }),
+}));
+vi.mock('@/services/ai/client/localWhisper', () => ({
+  whisperLoader: { ensureReady: () => Promise.resolve() },
+  transcribeLocally: vi.fn(),
+  LOCAL_WHISPER_DEFAULT_MODEL: 'whisper-tiny.en',
+}));
+vi.mock('@/contexts/NotificationsProvider', () => ({
+  useNotifications: () => ({ addNotification: vi.fn() }),
+}));
+vi.mock('@/services/capture/runCaptureEnd', () => ({ runCaptureEnd: h.captureEnd }));
+vi.mock('sonner', () => ({ toast: { info: h.toastInfo, error: vi.fn(), warning: vi.fn() } }));
+
+import { useCapturePhase } from './useCapturePhase';
+
+function setup(session: Partial<Session> = {}) {
+  let clips: SessionClip[] = [];
+  const order: string[] = [];
+  const recorder = {
+    status: 'recording',
+    getDurationSec: () => 3,
+    onChunk: { current: null },
+    subscribeEvents: () => () => {},
+    start: vi.fn(async (clipId: string) => {
+      await audioRepository.appendChunk(clipId, 0, new Blob(['audio']));
+      return true;
+    }),
+    stop: vi.fn(async () => {
+      order.push('stop');
+      return new Blob(['audio']);
+    }),
+  };
+  h.flush.mockImplementation(async () => {
+    order.push('flush');
+    return '';
+  });
+  const { result } = renderHook(() =>
+    useCapturePhase({
+      session: { id: 's1', clips: [], ...session } as unknown as Session,
+      recorder: recorder as unknown as UseRecorder,
+      webSpeech: { accumulatedText: '', stop: vi.fn(), reset: vi.fn() } as never,
+      webSpeechEnabled: false,
+      sortedClips: [],
+      settings: { recordingLimits: { maxMinutes: 90 }, audio: {} } as Settings,
+      patchSession: vi.fn(),
+      patchClips: (mapper) => {
+        clips = mapper(clips);
+      },
+      patchClip: vi.fn(),
+      uploadStatus: { phase: 'idle', message: '' },
+      dispatch: vi.fn(),
+    }),
+  );
+  return { result, recorder, order, clips: () => clips };
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  h.captureEnd.mockResolvedValue({
+    silenced: null,
+    droppedClips: 0,
+    trimFailures: 0,
+    t1: '',
+    baseline: '',
+  });
+  await audioRepository.clear();
+});
+
+describe('useCapturePhase — finishing a recording', () => {
+  it('stops the mic before draining, saves while draining, and blocks a second take', async () => {
+    const { result, recorder, order, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    const clipId = clips()[0].id;
+    let finishDrain!: (text: string) => void;
+    h.flush.mockImplementation(() => {
+      order.push('flush');
+      return new Promise((resolve) => {
+        finishDrain = resolve;
+      });
+    });
+
+    let finished!: Promise<void>;
+    await act(async () => {
+      finished = result.current.handleFinishedRecording();
+    });
+
+    expect(order).toEqual(['stop', 'flush']);
+    await waitFor(() => expect(clips()[0].status).toBe('ready'));
+    expect(await audioRepository.load(clipId)).not.toBeNull();
+
+    h.reset.mockClear();
+    await act(async () => {
+      result.current.handleStopAndFinish();
+      await result.current.handleStartRecording();
+    });
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    expect(recorder.start).toHaveBeenCalledOnce();
+    expect(h.reset).not.toHaveBeenCalled();
+    expect(h.toastInfo).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      finishDrain('last words');
+      await finished;
+    });
+    expect(clips()[0].t1Transcript).toBe('last words');
+  });
+
+  it('keeps the chunks when the save transaction aborts', async () => {
+    const { result, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    const clipId = clips()[0].id;
+
+    const restore = abortNextPutAfterSuccess();
+    await act(() => result.current.handleFinishedRecording());
+    restore();
+
+    expect(clips()[0].status).toBe('failed');
+    expect(await audioRepository.hasChunks(clipId)).toBe(true);
+  });
+});
+
+describe('useCapturePhase — splitting a long recording', () => {
+  it('starts the next clip without waiting for the transcript drain', async () => {
+    const { result, recorder, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+    h.flush.mockImplementation(() => new Promise(() => {}));
+
+    await act(() => result.current.rotateClip());
+
+    expect(clips().map((c) => c.status)).toEqual(['ready', 'pending']);
+    // The first clip's seconds carry over, so the length limit still applies.
+    expect(recorder.start).toHaveBeenLastCalledWith(clips()[1].id, 3);
+    expect(h.captureEnd).not.toHaveBeenCalled();
+  });
+
+  it('Stop pressed during the split ends the recording', async () => {
+    const { result, recorder, clips } = setup();
+    await act(() => result.current.handleStartRecording());
+
+    await act(async () => {
+      const rotated = result.current.rotateClip();
+      result.current.handleStopAndFinish();
+      await rotated;
+    });
+
+    expect(recorder.start).toHaveBeenCalledOnce();
+    expect(clips()).toHaveLength(1);
+    expect(h.captureEnd).toHaveBeenCalledOnce();
+  });
+});
+
+describe('useCapturePhase — clips whose audio was purged', () => {
+  const end = (droppedClips: number) => ({
+    silenced: new Blob(['x']),
+    droppedClips,
+    trimFailures: 0,
+    baseline: '',
+    t1: '',
+  });
+
+  it('exposes the existing text only when some audio could not be loaded', async () => {
+    const { result } = setup({ transcript: 'signed visit' });
+    h.captureEnd.mockResolvedValue(end(1));
+    await act(() => result.current.endCapture());
+    expect(result.current.keptTranscript).toBe('signed visit');
+
+    h.captureEnd.mockResolvedValue(end(0));
+    await act(() => result.current.endCapture());
+    expect(result.current.keptTranscript).toBe('');
+  });
+});

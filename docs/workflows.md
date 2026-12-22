@@ -328,12 +328,12 @@ useAudioRecovery (runs once per sessionId)
 
 Four conditions cause the MediaRecorder to stop without explicit user action:
 
-| Condition            | Flag                           | Description                                               |
-| -------------------- | ------------------------------ | --------------------------------------------------------- |
-| Hard cap             | `recorder.hardCapStopped`      | Duration exceeded `settings.recordingLimits.maxMinutes`   |
-| Idle auto-stop       | `recorder.idleAutoStopped`     | No mic input for `idleAutoStopMinutes` continuous minutes |
-| Recorder interrupted | `recorder.recorderInterrupted` | MediaRecorder error or OS-level interruption              |
-| Mic disconnected     | `recorder.micDisconnected`     | `MediaStreamTrack` ended event                            |
+| Condition            | Flag                           | Description                                                                                       |
+| -------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Hard cap             | `recorder.hardCapStopped`      | Duration exceeded `settings.recordingLimits.maxMinutes`, counted across automatically split clips |
+| Idle auto-stop       | `recorder.idleAutoStopped`     | No mic input for `idleAutoStopMinutes` continuous minutes                                         |
+| Recorder interrupted | `recorder.recorderInterrupted` | MediaRecorder error or OS-level interruption                                                      |
+| Mic disconnected     | `recorder.micDisconnected`     | `MediaStreamTrack` ended event                                                                    |
 
 When any of these flags is true and `recorder.status === 'stopped'`, an effect in `useCapturePhase` fires `handleFinishedRecording()` automatically — the same path as a manual stop. The clip lands in `ready` and the Whisper auto-pass picks it up.
 
@@ -421,14 +421,18 @@ On error, `session.status` reverts to `'draft'`. The note is never created if ge
 handleFinalize()
   → guard: missingRequiredLabels must be empty (template required-section check)
   → ensureNote()                    ← creates note if somehow absent
-  → finalizeNote(note.id)           ← note.finalized = true, note.finalizedAt = now
-  → patchSession: status = 'finalized'
+  → finalizeNote(note.id, compactNote)  ← finalized flags; snapshot text → generatedFromTranscriptHash
+                                         (text kept if the note is stale)
+  → patchSession: status = 'finalized', finalizedAt, compactSession
+                  ← effective transcript only; tiers, editedTranscript and clip copies dropped
 ```
+
+Finalize is refused while recording, transcribing, or generating. Adding a recording or running "Improve with AI" on a finalized session applies the same restore as Re-open first. Sessions finalized before compaction existed are left as they were.
 
 ```
 handleUnfinalize()
-  → unfinalizeNote(note.id)         ← note.finalized = false
-  → patchSession: status = 'ready'
+  → unfinalizeNote(note.id, thawNote)   ← note.finalized = false; snapshot text restored if it matches the hash
+  → patchSession: status = 'ready', thawSession  ← kept transcript re-frozen as t2 (or t3)
 ```
 
 Post-finalization edits are tracked by `note.editedAfterFinalizedAt` (first-edit timestamp) and `note.editedAfterFinalizedCount` (incremented per save in `handleSectionChange`).

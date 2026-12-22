@@ -153,11 +153,11 @@ export default {
           <div className="spec">
             <div className="spec__k">CSP</div>
             <div className="spec__v">
-              <code>connect-src 'self' + HF</code>
+              <code>script-src 'self' + wasm</code>
             </div>
             <div className="spec__note">
-              A compromised dep can't open a socket to an attacker server. The browser is the
-              enforcer.
+              No third-party or inline scripts, no framing. Outbound HTTPS stays open for
+              self-hosted AI servers.
             </div>
           </div>
         </div>

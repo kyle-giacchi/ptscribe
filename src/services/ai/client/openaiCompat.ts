@@ -124,8 +124,18 @@ export async function callOpenAiCompat(args: OpenAiCompatArgs): Promise<{ text: 
   }
 
   const data = (await response.json()) as {
-    choices?: { message?: { content?: unknown } }[];
+    choices?: { message?: { content?: unknown }; finish_reason?: string }[];
   };
+  // Checked before the empty test: a reasoning model can spend the whole cap and return no text.
+  if (data.choices?.[0]?.finish_reason === 'length') {
+    throw new AiCallError({
+      kind: 'output_truncated',
+      provider: args.provider,
+      status: response.status,
+      attemptsMade: attempts,
+      message: `${label} reply was cut off at its output limit`,
+    });
+  }
   const text = data.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || text.length === 0) {
     throw new AiCallError({

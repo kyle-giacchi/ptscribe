@@ -6,7 +6,7 @@ import {
   LOCAL_WHISPER_DEFAULT_MODEL,
   WhisperExhaustedError,
 } from '@/services/ai/client/localWhisper';
-import { applyTierWrite } from '@/services/transcript/promoteTier';
+import { applyTierWrite, withKeptTranscript } from '@/services/transcript/promoteTier';
 import { findSpeechRangesML } from '@/lib/audio/vadML';
 import { extractRanges } from '@/lib/audio/silenceTrim';
 import { DEFAULT_VAD_OPTIONS } from '@/lib/audio/vad';
@@ -114,6 +114,8 @@ interface Params {
   setTranscript: (next: string) => void;
   /** The silence-removed combined audio blob produced by buildMergedAudioForReview. */
   silencedMergedBlob: Blob | null;
+  /** Text of clips whose audio is gone; goes before the new transcription. */
+  keptTranscript?: string;
 }
 
 /**
@@ -132,6 +134,7 @@ export function useBackgroundTranscription({
   patchSession,
   setTranscript,
   silencedMergedBlob,
+  keptTranscript = '',
 }: Params): BackgroundT2State {
   const { addNotification } = useNotifications();
   const sessionRef = useRef(session);
@@ -184,20 +187,22 @@ export function useBackgroundTranscription({
         // Pass was superseded (blob changed) or the hook unmounted — drop it
         // so no stale setTranscript/patchSession/setPhase write occurs.
         if (controller.signal.aborted) return;
-        if (result.ok) {
+        // A pass that lands after Finalize must not overwrite the signed
+        // transcript or write tier copies back.
+        if (result.ok && sessionRef.current?.status === 'finalized') {
+          setPhase('done');
+        } else if (result.ok) {
           // applyTierWrite owns the ordering rule: a fresh T2 may not clobber a
           // higher tier (T3) that produced output while Whisper was processing.
           // It also clears editedTranscript so a stale scrub/edit can't shadow
           // this fresh result.
-          const patch = applyTierWrite(sessionRef.current ?? {}, {
-            tier: 't2',
-            text: result.text,
-          });
+          const text = withKeptTranscript(keptTranscript, result.text);
+          const patch = applyTierWrite(sessionRef.current ?? {}, { tier: 't2', text });
           if (!patch) {
             setPhase('done');
             return;
           }
-          setTranscript(result.text);
+          setTranscript(text);
           patchSession(patch);
           setPhase('done');
         } else if (result.error !== 'Aborted.') {
