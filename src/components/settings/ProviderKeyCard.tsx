@@ -227,7 +227,7 @@ export function ProviderKeyCard({ descriptor, status, onStatusChange, scope = 'u
             color: 'var(--color-pt-accent, #2563eb)',
           }}
         >
-          Get a {descriptor.label} key <ExternalLink size={11} strokeWidth={2} />
+          Get your {descriptor.label} key <ExternalLink size={11} strokeWidth={2} />
         </a>
         {' · '}
         Format {descriptor.keyHint}. The account needs billing or credits enabled — the most common

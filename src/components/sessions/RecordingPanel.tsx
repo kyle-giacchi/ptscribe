@@ -64,7 +64,7 @@ export function RecordingPanel({
   const { silenceActive, silenceWarnDismissed, softWarnActive, wasAutoStopped } = advisories;
   const idle =
     recorder.status === 'idle' || recorder.status === 'stopped' || recorder.status === 'error';
-  const webspeechProvider = settings.ai.transcription.provider === 'webspeech';
+  const captionsOn = settings.session.webSpeechEnabled;
 
   if (idle && !wasAutoStopped) {
     return (
@@ -198,7 +198,7 @@ export function RecordingPanel({
 
       <RecordingNotices
         recorderError={recorder.error}
-        webspeechProvider={webspeechProvider}
+        captionsOn={captionsOn}
         liveSupported={webSpeech.supported}
         liveError={webSpeech.error}
         hasFailedClip={clips.some((c) => c.status === 'failed')}

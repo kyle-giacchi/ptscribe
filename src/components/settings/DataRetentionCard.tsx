@@ -8,7 +8,7 @@ export function DataRetentionCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 12 }}>
-        <Eyebrow>Data retention</Eyebrow>
+        <Eyebrow>Audio retention</Eyebrow>
         <p
           style={{
             fontSize: 'var(--text-sm)',
@@ -17,14 +17,13 @@ export function DataRetentionCard() {
             lineHeight: 1.5,
           }}
         >
-          Audio recordings are the largest PHI artifact. Automatically delete clip audio after a set
-          period after a session is finalized — transcripts and notes are kept. Applied at next app
-          start.
+          Recordings contain patient information. You can delete them automatically and keep the
+          transcripts and notes.
         </p>
         <div style={{ maxWidth: 280 }}>
           <Field
-            label="Auto-delete audio after"
-            hint="The period runs from finalizing. Unfinalized sessions keep their audio."
+            label="Delete audio after"
+            hint="Counted from when a session is finalized; unfinalized sessions keep audio. Checked when the app starts."
           >
             <Select
               value={String(settings.retention.autoDeleteAudioAfterDays ?? '')}
@@ -32,7 +31,7 @@ export function DataRetentionCard() {
                 setAutoDeleteAudioAfterDays(e.target.value ? Number(e.target.value) : undefined)
               }
             >
-              <option value="">Off</option>
+              <option value="">Never (keep audio)</option>
               <option value="7">7 days</option>
               <option value="14">14 days</option>
               <option value="30">30 days</option>

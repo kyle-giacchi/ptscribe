@@ -24,7 +24,7 @@ export function SegmentedControl<V extends string>({
   return (
     <div
       role="group"
-      className="inline-flex items-center"
+      className="inline-flex flex-wrap items-center"
       style={{
         background: 'var(--color-pt-border)',
         padding: 4,

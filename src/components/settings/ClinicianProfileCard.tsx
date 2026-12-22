@@ -26,6 +26,9 @@ export function ClinicianProfileCard() {
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 12 }}>
         <Eyebrow>Clinician profile</Eyebrow>
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-pt-text-3)', margin: 0 }}>
+          Printed on exported PDF notes. Changes save as you type.
+        </p>
         <div
           style={{
             display: 'grid',
@@ -39,7 +42,7 @@ export function ClinicianProfileCard() {
               onChange={(e) => setClinician({ name: e.target.value })}
             />
           </Field>
-          <Field label="Credentials" hint="DPT, OCS, etc.">
+          <Field label="Credentials" hint="Shown after your name, for example DPT, OCS.">
             <TextInput
               value={clinician.credentials}
               onChange={(e) => setClinician({ credentials: e.target.value })}
@@ -51,7 +54,7 @@ export function ClinicianProfileCard() {
               onChange={(e) => setClinician({ practiceName: e.target.value })}
             />
           </Field>
-          <Field label="NPI">
+          <Field label="NPI" hint="Your 10-digit National Provider Identifier.">
             <TextInput
               value={clinician.npi ?? ''}
               onChange={(e) => setClinician({ npi: e.target.value })}
@@ -76,7 +79,7 @@ export function ClinicianProfileCard() {
             onChange={(e) => setClinician({ practiceAddress: e.target.value })}
           />
         </Field>
-        <Field label="Signature block" hint="Appended to exported notes.">
+        <Field label="Signature block" hint="Closing text added at the end of exported PDF notes.">
           <textarea
             className="input"
             style={{ minHeight: 80, fontSize: 'var(--text-base)' }}
@@ -90,7 +93,7 @@ export function ClinicianProfileCard() {
             iconLeft={<Copy size={14} strokeWidth={2} />}
             onClick={handleCopyOnboardingLink}
           >
-            Copy clinician onboarding link
+            Copy setup link for a colleague
           </PtButton>
         </div>
       </div>

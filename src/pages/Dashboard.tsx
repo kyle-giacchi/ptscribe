@@ -414,8 +414,8 @@ function AudioCheckRail() {
     { label: 'Microphone', detail: micDetail, ok: true },
     {
       label: 'Transcription Service',
-      detail: settings.ai.transcription.model || 'Not configured',
-      ok: Boolean(settings.ai.transcription.model),
+      detail: 'On-device Whisper',
+      ok: true,
     },
     // Local-only is the intended posture, but it's a caveat rather than a green
     // light — clinicians should know nothing is syncing off-device.

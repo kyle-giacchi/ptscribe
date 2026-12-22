@@ -33,7 +33,7 @@ export function AiCallError({
       return;
     }
     if (friendly.action === 'open_settings') {
-      window.location.assign('/settings');
+      window.location.assign('/settings/api');
       return;
     }
     if (friendly.action === 'signin') {

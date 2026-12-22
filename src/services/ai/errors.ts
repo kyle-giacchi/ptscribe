@@ -112,7 +112,7 @@ export function friendlyAiError(err: AiCallError): FriendlyAiError {
       return {
         title: `No ${name} API key set`,
         description:
-          'Add your provider API key in Settings → AI providers to generate notes. The account also needs billing or credits enabled.',
+          'Add your provider API key in Settings → AI & privacy to generate notes. The account also needs billing or credits enabled.',
         action: 'open_settings',
         actionLabel: 'Open Settings',
       };

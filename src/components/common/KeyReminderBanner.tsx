@@ -52,7 +52,7 @@ export function KeyReminderBanner() {
         type="button"
         className="btn btn-secondary"
         style={{ minHeight: 28, padding: '3px 10px', fontSize: 'var(--text-sm)' }}
-        onClick={() => navigate('/settings')}
+        onClick={() => navigate('/settings/api')}
       >
         Add key
       </button>

@@ -39,7 +39,7 @@ export function OnDeviceModelCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 10 }}>
-        <Eyebrow>On-device model</Eyebrow>
+        <Eyebrow>Transcription model</Eyebrow>
         <p
           style={{
             fontSize: 'var(--text-sm)',
@@ -48,10 +48,8 @@ export function OnDeviceModelCard() {
             lineHeight: 1.5,
           }}
         >
-          The local Whisper transcription model (~150 MB) is downloaded once and cached on this
-          device — it persists across sessions, reloads, and resets, so you only download it again
-          if you choose to. Clear and re-download it if transcription stops working or you suspect
-          the cached files are corrupt.
+          Transcribes recordings in your browser. It downloads once and stays on this device.
+          Re-download it only if transcription stops working.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <PtButton
@@ -65,7 +63,7 @@ export function OnDeviceModelCard() {
         </div>
         {pendingClear && (
           <ConfirmBanner
-            message="Clear the on-device transcription model and download it again (~150 MB)? Your patients, sessions, and notes are not affected."
+            message="Clear the on-device transcription model and download it again? Your patients, sessions, and notes are not affected."
             confirmLabel="Yes, re-download"
             onCancel={() => setPendingClear(false)}
             onConfirm={() => void handleClearModel(true)}

@@ -34,10 +34,10 @@ export function ResetCard() {
   return (
     <SurfaceCard padding={18}>
       <div style={{ display: 'grid', gap: 10 }}>
-        <Eyebrow>Reset</Eyebrow>
+        <Eyebrow>Reload or erase</Eyebrow>
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-pt-text-3)', margin: 0 }}>
           Erase all local data: patients, sessions, notes, templates, exercises, and audio. This
-          cannot be undone.
+          cannot be undone, so download a backup first.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <PtButton
