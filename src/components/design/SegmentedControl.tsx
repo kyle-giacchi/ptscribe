@@ -26,7 +26,7 @@ export function SegmentedControl<V extends string>({
       role="group"
       className="inline-flex items-center"
       style={{
-        background: '#eaeef4',
+        background: 'var(--color-pt-border)',
         padding: 4,
         borderRadius: 10,
         gap: 2,

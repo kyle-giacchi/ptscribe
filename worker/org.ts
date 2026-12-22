@@ -245,37 +245,70 @@ async function handleCreateOrg(
   const orgId = crypto.randomUUID();
   const now = Date.now();
 
-  // Create org and assign owner first; consume token last so it remains valid on any failure.
-  await db
-    .insertInto('organization')
-    .values({
-      id: orgId,
-      name: org.name,
-      contactEmail: org.contactEmail,
-      phone: org.phone,
-      createdAt: now,
-    })
-    .execute();
-
-  // Conditional update: only succeeds if tenantId is still NULL (guards concurrent submissions).
-  const userUpdate = await db
-    .updateTable('user')
-    .set({ tenantId: orgId, role: 'owner' })
-    .where('id', '=', userId)
-    .where('tenantId', 'is', null)
-    .executeTakeFirst();
-
-  if ((userUpdate.numUpdatedRows ?? 0n) === 0n) {
-    // A concurrent request assigned an org between our check and this write — roll back.
-    await db.deleteFrom('organization').where('id', '=', orgId).execute();
-    return orgError('ALREADY_IN_ORG', 'User already in an org', 409);
-  }
-
-  await db
+  // Claim the token before creating anything, so concurrent submissions can't both use it.
+  const claim = await db
     .updateTable('org_invite_token')
     .set({ consumedAt: now })
     .where('token', '=', token)
-    .execute();
+    .where('consumedAt', 'is', null)
+    .executeTakeFirst();
+
+  if ((claim.numUpdatedRows ?? 0n) === 0n) {
+    return orgError('TOKEN_CONSUMED', 'Token already used', 400);
+  }
+
+  // Undo for failures up to owner assignment. Order matters: a failed step stops
+  // the rest, so no user is left pointing at a deleted org.
+  const undo = async () => {
+    try {
+      // The owner update can throw after being applied.
+      await db
+        .updateTable('user')
+        .set({ tenantId: null, role: 'owner' })
+        .where('id', '=', userId)
+        .where('tenantId', '=', orgId)
+        .execute();
+      await db.deleteFrom('organization').where('id', '=', orgId).execute();
+      await db
+        .updateTable('org_invite_token')
+        .set({ consumedAt: null })
+        .where('token', '=', token)
+        .where('consumedAt', '=', now)
+        .execute();
+    } catch {
+      // Swallowed so the original failure is what the caller sees.
+    }
+  };
+
+  try {
+    await db
+      .insertInto('organization')
+      .values({
+        id: orgId,
+        name: org.name,
+        contactEmail: org.contactEmail,
+        phone: org.phone,
+        createdAt: now,
+      })
+      .execute();
+
+    // Conditional update: only succeeds if tenantId is still NULL (guards concurrent submissions).
+    const userUpdate = await db
+      .updateTable('user')
+      .set({ tenantId: orgId, role: 'owner' })
+      .where('id', '=', userId)
+      .where('tenantId', 'is', null)
+      .executeTakeFirst();
+
+    if ((userUpdate.numUpdatedRows ?? 0n) === 0n) {
+      // A concurrent request assigned an org between our check and this write.
+      await undo();
+      return orgError('ALREADY_IN_ORG', 'User already in an org', 409);
+    }
+  } catch (err) {
+    await undo();
+    throw err;
+  }
 
   // Persist initial invites as member invites, then email them.
   const seen = new Set<string>();

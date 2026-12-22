@@ -14,7 +14,7 @@ import { STORAGE_KEYS } from '@/lib/storageKeys';
 import { toast } from 'sonner';
 import type { AppData } from '@/types';
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -171,7 +171,6 @@ describe('AppDataProvider', () => {
       if (k === STORAGE_KEYS.appDataCorrupt) throw new DOMException('full', 'QuotaExceededError');
       realSetItem.call(this, k, v);
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     URL.createObjectURL = vi.fn(() => 'blob:x');
     URL.revokeObjectURL = vi.fn();
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -195,6 +194,8 @@ describe('AppDataProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     expect(click).toHaveBeenCalled();
     fireEvent.click(startFresh);
+    expect(localStorage.getItem(STORAGE_KEYS.appData)).toBe('{ "garbage": true }');
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, start fresh' }));
     expect(screen.queryByRole('alert')).toBeNull();
     await waitFor(() => expect(localStorage.getItem(STORAGE_KEYS.appData)).toContain('typed'));
   });
@@ -354,6 +355,129 @@ describe('AppDataProvider', () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Failed to save data')),
     );
+  });
+
+  // ── writes from another tab ──────────────────────────────────────────────────
+
+  const patient = (id: string) => ({
+    id,
+    firstName: id,
+    lastName: '',
+    status: 'active' as const,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  /** Another tab saves `data` and this tab gets the storage event. */
+  function otherTabWrites(data: AppData) {
+    const raw = JSON.stringify(data);
+    localStorage.setItem(STORAGE_KEYS.appData, raw);
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.appData, newValue: raw }));
+  }
+
+  async function renderLive() {
+    let api!: ReturnType<typeof useAppData>;
+    render(
+      <AppDataProvider>
+        <Probe onReady={(a) => (api = a)} />
+      </AppDataProvider>,
+    );
+    await waitFor(() => expect(api).toBeDefined());
+    return () => api;
+  }
+
+  const patientIds = (data: AppData | null) => data?.patients.map((p) => p.id) ?? [];
+
+  it('a tab with unsaved changes ends up with both sets of changes, in state and storage', async () => {
+    const api = await renderLive();
+    const theirs = structuredClone(api().appData);
+    theirs.patients.push(patient('theirs'));
+
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    await act(async () => otherTabWrites(theirs));
+
+    expect(patientIds(api().appData)).toEqual(expect.arrayContaining(['mine', 'theirs']));
+    await waitFor(async () =>
+      expect(patientIds(await dataRepository.load())).toEqual(
+        expect.arrayContaining(['mine', 'theirs']),
+      ),
+    );
+  });
+
+  it('keeps local changes when their save finishes while the other tab is being read', async () => {
+    const api = await renderLive();
+    const theirs = structuredClone(api().appData);
+    theirs.patients.push(patient('theirs'));
+    const save = vi.spyOn(dataRepository, 'save');
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(dataRepository, 'load').mockImplementationOnce(async () => {
+      await gate;
+      return theirs;
+    });
+    act(() => otherTabWrites(theirs));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await act(async () => release());
+
+    expect(patientIds(api().appData)).toEqual(expect.arrayContaining(['mine', 'theirs']));
+  });
+
+  it('a tab with no unsaved changes takes the other tab’s data and does not write back', async () => {
+    const api = await renderLive();
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    await waitFor(async () => expect(patientIds(await dataRepository.load())).toContain('mine'));
+    const theirs = structuredClone(api().appData);
+    theirs.patients = [patient('theirs')];
+    const save = vi.spyOn(dataRepository, 'save');
+
+    await act(async () => otherTabWrites(theirs));
+    await act(() => new Promise((r) => setTimeout(r, 350)));
+
+    expect(patientIds(api().appData)).toEqual(['theirs']);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('does not treat the interrupted-session reset as a change to merge over a recording tab', async () => {
+    const recording = defaultAppData();
+    recording.sessions = [
+      {
+        id: 's1',
+        patientId: recording.patients[0].id,
+        type: 'follow_up',
+        date: 1,
+        status: 'recording',
+        transcript: '',
+        clips: [],
+        createdAt: 1,
+        updatedAt: 1,
+      } as unknown as AppData['sessions'][number],
+    ];
+    vi.spyOn(dataRepository, 'load').mockImplementation(async () => structuredClone(recording));
+    const api = await renderLive();
+    expect(api().appData.sessions[0].status).toBe('draft');
+
+    await act(async () => otherTabWrites(recording));
+
+    expect(api().appData.sessions[0].status).toBe('recording');
+  });
+
+  it('never writes while an initialized vault is locked', async () => {
+    const api = await renderLive();
+    vi.spyOn(vault, 'isInitialized').mockReturnValue(true);
+    vi.spyOn(vault, 'isUnlocked').mockReturnValue(false);
+    const save = vi.spyOn(dataRepository, 'save');
+
+    act(() => api().updatePatientsSlice((prev) => [...prev, patient('mine')]));
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+
+    expect(save).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('vault is locked'), {
+      id: 'vault-locked',
+    });
   });
 
   // ── hook guard ───────────────────────────────────────────────────────────────

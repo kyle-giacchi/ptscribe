@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Copy, Pencil, Trash2, Lock, Plus, Star, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { Modal } from '@/components/ui/Modal';
 import { Field, TextInput, Select } from '@/components/ui/Field';
 import { Eyebrow, PtButton, SurfaceCard } from '@/components/design';
@@ -28,6 +29,7 @@ export function Templates({ embedded = false }: { embedded?: boolean } = {}) {
   const { all, orgTemplateIds, defaultTemplateId: orgDefaultId } = useTemplateCatalog();
   const [editing, setEditing] = useState<NoteTemplate | null>(null);
   const [creating, setCreating] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const grouped = useMemo(() => {
     const buckets: Record<NoteFormat, NoteTemplate[]> = {
@@ -122,6 +124,7 @@ export function Templates({ embedded = false }: { embedded?: boolean } = {}) {
                       key={t.id}
                       style={{
                         display: 'flex',
+                        flexWrap: 'wrap',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 12,
@@ -273,15 +276,27 @@ export function Templates({ embedded = false }: { embedded?: boolean } = {}) {
                                 fontSize: 'var(--text-sm)',
                                 color: 'var(--color-pt-red)',
                               }}
-                              onClick={() => {
-                                if (confirm(`Delete template "${t.name}"?`)) removeTemplate(t.id);
-                              }}
+                              aria-label={`Delete ${t.name}`}
+                              onClick={() => setPendingDelete(t.id)}
                             >
                               <Trash2 size={12} strokeWidth={2} />
                             </PtButton>
                           </>
                         )}
                       </div>
+                      {pendingDelete === t.id && (
+                        <div style={{ flexBasis: '100%' }}>
+                          <ConfirmBanner
+                            message={`Delete template "${t.name}"?`}
+                            confirmLabel="Yes, delete"
+                            onCancel={() => setPendingDelete(null)}
+                            onConfirm={() => {
+                              setPendingDelete(null);
+                              removeTemplate(t.id);
+                            }}
+                          />
+                        </div>
+                      )}
                     </li>
                   );
                 })}

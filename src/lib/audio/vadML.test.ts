@@ -106,6 +106,44 @@ describe('findSpeechRangesML', () => {
     expect(vi.mocked(NonRealTimeVAD.new)).toHaveBeenCalledTimes(2);
   });
 
+  it('runs one inference at a time across instances and keeps going after a failure', async () => {
+    let active = 0;
+    let maxActive = 0;
+    // Each fake run reports the first sample as its start time, to trace the caller.
+    vi.mocked(NonRealTimeVAD.new).mockImplementation(
+      async () =>
+        ({
+          run: async function* (samples: Float32Array) {
+            maxActive = Math.max(maxActive, ++active);
+            try {
+              await new Promise((r) => setTimeout(r, 5));
+              if (samples[0] === 0) throw new Error('boom');
+              yield { audio: new Float32Array(0), start: samples[0] * 1000, end: 9000 };
+            } finally {
+              active--;
+            }
+          },
+        }) as unknown as NonRealTimeVAD,
+    );
+    const call = (id: number, sensitivity: VadOptions['sensitivity']) =>
+      findSpeechRangesML(
+        new Float32Array(SAMPLE_RATE * 10).fill(id),
+        SAMPLE_RATE,
+        makeOpts({ sensitivity, padMs: 0 }),
+      );
+
+    const [failed, second, third] = await Promise.all([
+      call(0, 'medium'),
+      call(2, 'high'),
+      call(3, 'medium'),
+    ]);
+
+    expect(maxActive).toBe(1);
+    expect(failed).toEqual([{ startSec: 0, endSec: 10 }]); // energy fallback
+    expect(second).toEqual([{ startSec: 2, endSec: 9 }]);
+    expect(third).toEqual([{ startSec: 3, endSec: 9 }]);
+  });
+
   it('evicts a failed init from the cache so the next call retries', async () => {
     vi.mocked(NonRealTimeVAD.new).mockRejectedValueOnce(new Error('WASM unavailable'));
     await findSpeechRangesML(SAMPLES, SAMPLE_RATE, makeOpts());

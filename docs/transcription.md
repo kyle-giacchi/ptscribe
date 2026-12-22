@@ -1,191 +1,82 @@
 # Transcription
 
-How audio becomes text in PTScribe: four independently stored tiers, one active transcript, one denormalized mirror.
+How audio becomes text in PTScribe: three machine tiers plus the clinician's edits, stored independently, with one active transcript. This file owns the tier flows; the rules that must not be broken are in [invariants.md — Local-first transcription](invariants.md#local-first-transcription).
 
-## Three-tier model
+## Tiers
 
-Every session accumulates transcription data across up to four tiers. Higher tiers produce better text. `activeTranscriptTier` tracks which tier is active; `session.transcript` is always a denormalized copy of that tier's text.
-
-| Tier       | Name                     | Source                                                                                    | When it fires                                                                                                         | Quality                                                     | Network                    |
-| ---------- | ------------------------ | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------- |
-| **T1**     | **Whisper VAD Segments** | VAD-gated segment recorder → `transcribeLocally` (`whisper-tiny.en` ONNX in a Web Worker) | Each VAD-detected speech segment **during** recording; flushed on pause and stop                                      | ~85% — same Whisper model as T2; handles medical vocabulary | None                       |
-| **T2**     | **Local Whisper**        | `whisper-tiny.en` ONNX in a Web Worker                                                    | **Automatically after** `buildMergedAudioForReview` produces the combined silence-removed blob (`silencedMergedBlob`) | ~87% — handles medical vocabulary, fully offline            | None                       |
-| **T3**     | **Nova AI**              | Deepgram Nova-3 via Cloudflare Worker                                                     | **Explicit user action** ("Transcribe with AI") only                                                                  | Best — speaker diarization, accent-robust                   | PTScribe Worker → Deepgram |
-| **Edited** | **Manual Edit**          | Clinician keyboard input                                                                  | On user save in the Transcript tab                                                                                    | N/A — human-authored                                        | None                       |
-
-**Web Speech API (opt-in alternative for T1):** When the user enables "Web Speech" in Settings → Recording (`webSpeechEnabled: true`), the browser Web Speech API replaces Whisper VAD segments as the T1 source. Quality is lower (~65%) but fires with zero network cost. Disabled by default.
-
-**Active tier set automatically at each write:**
-
-```
-editedTranscript present → activeTranscriptTier: 'edited'
-t3Transcript present     → activeTranscriptTier: 't3'
-t2Transcript present     → activeTranscriptTier: 't2'
-t1Transcript present     → activeTranscriptTier: 't1'
-```
-
----
+| Tier       | Source                                                                 | When it runs                                                                        | Network                                         |
+| ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **T1**     | Live preview: recorder chunks → `whisper-tiny.en` in a Web Worker      | During recording; drained on pause and stop                                         | None (Web Speech opt-in uses the browser's own) |
+| **T2**     | Local Whisper over the whole visit: same model, in-browser worker pool | Automatically, once `buildMergedAudioForReview` has produced `silencedMergedBlob`   | None                                            |
+| **T3**     | Deepgram Nova-3 with speaker diarization                               | Only when the clinician clicks "Improve with AI"; 1 per session, never in demo mode | Our Worker → Workers AI                         |
+| **Edited** | Clinician typing, or an applied PII scrub                              | On commit in the Transcript panel, or "Apply" in the scrub modal                    | None                                            |
 
 ## Data fields
 
-### Session (merged, session-level)
+| `Session` field         | Notes                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `t1Transcript?`         | Join of the clips' live text. Never blocks a higher tier                                                     |
+| `t2Transcript?`         | Never touched by T3, so "Revert to Draft" stays possible                                                     |
+| `t3Transcript?`         | Cloud result                                                                                                 |
+| `transcript?`           | The machine baseline: a copy of the active machine tier's text                                               |
+| `editedTranscript?`     | Overlay on the baseline. The effective text everywhere is `editedTranscript` if non-blank, else `transcript` |
+| `activeTranscriptTier?` | `'t1'` / `'t2'` / `'t3'` / `'edited'`                                                                        |
 
-| Field                   | Tier       | Written by                                                                         | Notes                                                                                                         |
-| ----------------------- | ---------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `t1Transcript?`         | T1         | `useCapturePhase` continuous effect + pause/stop flush                             | Persisted on every Whisper VAD segment during recording (or every Web Speech segment when `webSpeechEnabled`) |
-| `t2Transcript?`         | T2         | `useBackgroundTranscription` auto-pass                                             | Frozen after Whisper finishes; **never overwritten by T3**                                                    |
-| `t3Transcript?`         | T3         | `useTranscriptSource.runT3`                                                        | Written by explicit Nova pass                                                                                 |
-| `editedTranscript?`     | Edited     | `Session.handleApplyScrub` (PII scrub) or `TranscriptPanel.onCommit` (manual edit) | Written by PII scrub or direct user edit; cleared automatically when a T2 or T3 write lands                   |
-| `transcript?`           | active     | All write paths                                                                    | Denormalized mirror of active tier; used by note generation                                                   |
-| `activeTranscriptTier?` | provenance | All write paths                                                                    | `'t1'` / `'t2'` / `'t3'` / `'edited'`                                                                         |
+`SessionClip.t1Transcript` holds each clip's live text while recording. The other per-clip transcript fields (`t2Transcript`, `t3Transcript`, `transcriptChunks`) are legacy: T2 and T3 write at session level only.
 
-### SessionClip (per recording take)
-
-| Field               | Tier   | Written by                                               | Notes                                                                                         |
-| ------------------- | ------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `t1Transcript?`     | T1     | `useCapturePhase` — continuous effect + pause/stop flush | Written on each Whisper VAD segment during recording; final flush on pause or stop            |
-| `t2Transcript?`     | T2     | _(legacy — not written by current pipeline)_             | Field exists in schema for backward compat with pre-v2 data; T2 now writes session-level only |
-| `t3Transcript?`     | T3     | _(legacy — not written by current pipeline)_             | Field exists in schema for backward compat; T3 now writes session-level only                  |
-| `transcript?`       | active | T1 write path                                            | Per-clip T1 transcript; populated during recording                                            |
-| `transcriptChunks?` | T2     | _(unused by current pipeline)_                           | Schema field preserved; T2 no longer stores per-clip chunks                                   |
-
----
+**After Finalize only one copy remains.** `compactSession` keeps the effective text in `transcript` and drops every tier, the edit overlay and the clip copies, because all clinical data shares one localStorage budget. Re-open runs `thawSession`, which re-freezes that copy as T2 (or T3). See [workflows.md — Finalization](workflows.md#finalization).
 
 ## Write paths
 
-### T1 — Whisper VAD segments (default, continuous during recording)
+All three machine tiers go through `src/services/transcript/promoteTier.ts`. `applyTierWrite` returns one patch that sets the baseline, freezes the tier's own field and clears `editedTranscript`, or `null` when a higher tier has already produced text.
 
-A VAD-gated segment recorder runs alongside the main MediaRecorder. Each time Silero VAD detects a speech segment (up to 15 s), the audio blob is sent to `POST /api/transcribe`. The returned text is appended to `whisperTextRef` and immediately persisted to `clip.t1Transcript`. On pause or stop the final accumulated text is flushed.
+### T1 — live preview
 
-```
-per VAD-gated segment (during recording):
-  segment recorder emits audio blob
-    → POST /api/transcribe (Cloudflare Worker → Whisper)
-    → whisperTextRef.current += result.text
-    → patchClip(clipId, { t1Transcript: whisperTextRef.current })   ← T1 persisted continuously
+`createLiveTranscriber` (`src/services/transcript/liveTranscriber.ts`), fed by `useCapturePhase`:
 
-on pause or handleFinishedRecording():
-  → patchClip(clipId, { t1Transcript: whisperTextRef.current })     ← final flush
-```
+- `useRecorder` emits a chunk every 5 s. One local transcription runs at a time; the newest waiting chunk wins and the one it displaces is dropped (a leaky bucket). T1 can therefore have gaps. It is a preview, and T2 replaces it.
+- Each result is saved to `clip.t1Transcript`, so a crash loses only the chunk in flight.
+- `flush()` runs on pause and finish. Set `recorder.onChunk.current = null` first.
 
-The `whisperBubbles` state displayed in the recording panel is sourced from the same segment-recorder chunks but is transient UI state — it resets on each render cycle and is never written to storage. See [Whisper live preview](workflows.md#whisper-live-preview-during-recording).
-
-**Web Speech API alternative (opt-in):** When `webSpeechEnabled: true` (Settings → Recording), `useWebSpeechTranscript` runs instead. On each finalized speech segment its `accumulatedText` is written to `clip.t1Transcript`; a final flush runs on `handleFinishedRecording`. Web Speech quality is lower (~65%) but requires no PTScribe network beyond the browser's own cloud.
+With `settings.session.webSpeechEnabled` on (default off), `useWebSpeechTranscript` writes `clip.t1Transcript` instead.
 
 ### T2 — Local Whisper auto-pass (`useBackgroundTranscription`)
 
-Fires automatically once `silencedMergedBlob` is set by `buildMergedAudioForReview`. Runs regardless of the configured transcription provider. Resets and re-runs when a new clip is added (new blob produced).
-
 ```
-silencedMergedBlob (combined silence-removed session audio)
-  → await getWhisperPreloadPromise()          // wait for model to be ready
-  → transcribeWithLocalWhisper(blob)
-      chunk at 2-min boundaries
-      → VAD per chunk (findSpeechRangesML)
-      → Whisper per chunk (transcribeFloat32Parallel, parallel worker pool)
-  → (T3 guard: if session.t3Transcript exists, discard result — Nova ran concurrently)
-  → patchSession({
-      transcript: text,
-      activeTranscriptTier: 't2',
-      t2Transcript: text,           // T2 frozen here — never overwritten by T3
-    })
-  → setTranscript(text)
-
-On speech-not-found → warning notification (not an error; no retry needed)
-On Whisper error    → retry up to 8× with 3s backoff → error notification on exhaustion
+silencedMergedBlob (all clips, silence removed)
+  → transcribeWithLocalWhisper
+      → split into 2-minute chunks (LOCAL_CHUNK_SEC)
+      → Silero VAD per chunk, then Whisper per chunk across the worker pool
+  → withKeptTranscript(kept text, result)
+  → applyTierWrite({ tier: 't2', text })
 ```
 
-### T3 — Explicit Nova pass (`useTranscriptSource.runT3`)
+- Runs once per blob, for every provider setting, and again when another clip changes the blob.
+- **Kept text:** when an earlier clip's audio has been purged, its text can't be re-created, so it is put in front of the new result (T3 does the same).
+- A result that arrives after Finalize is dropped.
+- No speech found is not a failure: the clinician gets a warning and an empty, editable transcript.
+- Other errors retry once after 3 s, then the phase becomes `error`. A model that cannot load goes to `error` straight away. `UploadProcessingView` then offers **Retry** and **Go to Notes**.
 
-Only fires when the user explicitly triggers "Improve with AI."
-
-```
-silencedMergedBlob (combined silence-removed session audio)
-  → optional: speedUpAudio(blob, speed)   // inline, only if settings.audio.speedUp.enabled
-                                          // speed-up is never pre-computed or stored
-  → POST /api/transcribe (Cloudflare Worker → Deepgram Nova-3)
-  → patchSession({
-      transcript: text,
-      t3Transcript: text,               // T3 frozen here
-      activeTranscriptTier: 't3',
-      status: 'draft',
-      editedTranscript: undefined,      // clears any prior manual/PII edit
-    })
-  // t2Transcript is NOT touched — T2 preserved for "Revert to Draft"
-```
-
-### Edited tier — manual edits and PII scrub
-
-Two actions in `Session.tsx` write `editedTranscript` and set `activeTranscriptTier: 'edited'`:
-
-**Manual edit:** User edits text directly in `TranscriptPanel`. On `onCommit`:
+### T3 — "Improve with AI" (`useTranscriptSource.runT3`)
 
 ```
-patchSession({ editedTranscript: value, activeTranscriptTier: 'edited' })
+silencedMergedBlob
+  → speedUpAudio (only if settings.audio.speedUp.enabled; never stored)
+  → one POST /api/transcribe for the whole visit
+  → applyTierWrite({ tier: 't3', text }), cloudTranscribeCount + 1
 ```
 
-If the user clears the field, `editedTranscript` is set to `undefined` (drops back to the previous tier).
+The count goes up only when text came back, so a failed call does not use the session's one pass.
 
-**PII scrub:** User clicks "Scrub PII" → `PIIScrubModal` opens showing the current transcript. User clicks "Scan for PII" to trigger the on-device NER model. The modal shows an inline word-level diff (deletions in strikethrough, replacements highlighted). User reviews and clicks "Apply N redactions". `handleApplyScrub(scrubbed)` in `Session.tsx`:
+### Edited
 
-```
-setEditedTranscript(scrubbed)
-patchSession({ editedTranscript: scrubbed, activeTranscriptTier: 'edited' })
-```
+`useSessionMachine` owns both paths. `editTranscript` changes memory only and `commitTranscriptEdits` persists; `applyScrub` persists at once. Committing an empty field removes the overlay. The scrub modal runs its regex pass locally and loads the NER model only when the clinician asks for the deep scan.
 
-The scan is lazy — the NER model only runs after the user explicitly clicks "Scan for PII" inside the modal, not on modal open.
+## Revert
 
-In both cases `session.transcript` is **not** directly updated by the edited write path. `Session.tsx` derives `effectiveTranscript = editedTranscript.trim() ? editedTranscript : transcript` for display and note generation.
+- **Revert to Draft** (`revertToLocal`) puts the best local tier (T2, else T1) back as the baseline and clears edits. `t3Transcript` stays stored.
+- **Revert edits** (`revertEdits`) clears `editedTranscript`, uncovering the baseline.
 
----
+## Effect on the prompt
 
-## Key invariants
-
-**T1 is written continuously, not just on stop.** `clip.t1Transcript` is updated on every completed Whisper VAD segment during recording. A crash only loses the current in-flight segment. The `whisperBubbles` display in the recording panel draws from the same chunks but is transient UI state — never written to storage. When Web Speech is enabled (`webSpeechEnabled: true`), it writes T1 instead, with the same continuous-update guarantee.
-
-**T2 (Local Whisper) is never overwritten by T3 (Nova).** `session.t2Transcript` and `clip.t2Transcript` are written exclusively by `useBackgroundTranscription`. The T3 write path skips those fields entirely, making "Revert to Draft" reliable even after multiple Nova runs.
-
-**T2 and T3 writes clear `editedTranscript`.** When `useTranscriptSource` completes a T2 auto-pass or a T3 Nova pass it sets `editedTranscript: undefined` in persisted state and resets the `editedTranscript` local state in `Session.tsx`. This prevents manual edits or PII-scrub output from ghosting over a fresh transcription.
-
-**`activeTranscriptTier` drives note generation behavior.** `generate.ts` uses `activeTranscriptTier === 't2' || 't3'` to decide whether to include speaker-context diarization sections in the AI prompt. T1 and edited tiers do not trigger diarization.
-
-**The T2 background auto-pass fires once on the combined silence-removed blob, regardless of provider setting.** It runs automatically after `buildMergedAudioForReview` sets `silencedMergedBlob`, and re-runs whenever the blob changes (new clip added). Do not gate it behind a provider check.
-
-**Existing sessions with only `transcript` (pre-v18) are shown under "Legacy transcript" in the Admin page.** Tier origin cannot be determined retroactively. Their `t1/t2/t3Transcript` fields are absent.
-
----
-
-## Revert actions
-
-There are two independent revert actions in the Transcript tab:
-
-**Revert to Draft (T2):** Visible when `session.t2Transcript` exists (`hasT2Transcript` prop to `TranscriptPanel`). On click, `useTranscriptSource` resets `session.transcript` and `session.activeTranscriptTier` to the T2 values without touching `session.t3Transcript` — T3 remains frozen and available. Also clears `editedTranscript`.
-
-**Revert edits:** Visible when `editedTranscript` is non-empty (`hasUserEdits` prop to `TranscriptPanel`). On click, `handleRevertEdits` in `Session.tsx` runs:
-
-```
-setEditedTranscript('')
-patchSession({ editedTranscript: undefined })
-```
-
-This drops display back to whichever T1/T2/T3 tier was active before the edit or scrub, without modifying any tier field.
-
----
-
-## Schema version
-
-The four-tier field model was introduced in **AppData v18** (migration `migrateV17ToV18`). All four tier fields (`t1Transcript`, `t2Transcript`, `t3Transcript`, `editedTranscript`) are optional and default to absent. `TranscriptTier` (`'t1'` / `'t2'` / `'t3'` / `'edited'`) replaced the old `TranscriptSource` type. `activeTranscriptTier` replaced `transcriptSource`.
-
-**AppData v19** (migration `migrateV18ToV19`) added `webSpeechEnabled: false` to `SessionWorkflowSettings`. This is the gate that demotes Web Speech API from the default T1 source to an opt-in. Existing users land on `false` (Whisper VAD segments as T1 default).
-
----
-
-## Admin page (`/admin`)
-
-A power-user diagnostic view of all sessions and their transcription tier coverage. Accessible via the Terminal icon in the sidebar user block.
-
-**Stats row:** total session count + how many sessions have T1 / T2 / T3 / Edited data.
-
-**Session list:** sorted newest-first; each row shows patient name, date, clip count, and T1/T2/T3/Edited presence badges. Expand a row to read the full text of each available tier. A nested `<details>` element shows per-clip word counts by tier.
-
-Sessions with only a legacy `transcript` (pre-v18) show it under a "Legacy transcript" label since tier origin cannot be determined retroactively.
+`generate.ts` tells the model that speaker labels are present only when `activeTranscriptTier === 't3'`; every other tier gets the no-diarization note.

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { Field, TextInput, Select } from '@/components/ui/Field';
 import { AVATAR_COLORS, PtButton } from '@/components/design';
 import { fmtIsoDateOptional, parseIsoDate } from '@/utils/dates';
@@ -30,8 +31,16 @@ export function EditPatientModal({
   const [status, setStatus] = useState<PatientStatus>(patient.status);
   const [notes, setNotes] = useState(patient.notes ?? '');
   const [color, setColor] = useState(patient.color ?? AVATAR_COLORS[0].hex);
+  const [pendingDelete, setPendingDelete] = useState(false);
+
+  // This component stays mounted while closed, so a pending delete must not survive a close.
+  function handleClose() {
+    setPendingDelete(false);
+    onClose();
+  }
 
   function handleSave() {
+    setPendingDelete(false);
     onSave({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
@@ -48,7 +57,7 @@ export function EditPatientModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Edit patient" size="lg">
+    <Modal open={open} onClose={handleClose} title="Edit patient" size="lg">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="First name">
           <TextInput value={firstName} onChange={(e) => setFirstName(e.target.value)} />
@@ -134,15 +143,28 @@ export function EditPatientModal({
           />
         </Field>
       </div>
+      {pendingDelete && (
+        <div className="pt-3">
+          <ConfirmBanner
+            message={`Remove ${patient.firstName} ${patient.lastName}? All sessions, notes, plans, and audio recordings for this patient will be permanently deleted.`}
+            confirmLabel="Yes, remove"
+            onCancel={() => setPendingDelete(false)}
+            onConfirm={() => {
+              setPendingDelete(false);
+              onDelete();
+            }}
+          />
+        </div>
+      )}
       <div className="flex items-center justify-end gap-2 pt-3">
         <button
           type="button"
-          onClick={onDelete}
+          onClick={() => setPendingDelete(true)}
           className="mr-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border-none bg-transparent px-2.5 py-1.5 text-sm font-semibold text-[var(--color-pt-red)] transition-colors hover:bg-[var(--color-pt-surface-mut)]"
         >
           <Trash2 size={12} strokeWidth={2} /> Remove patient
         </button>
-        <PtButton variant="ghost" onClick={onClose}>
+        <PtButton variant="ghost" onClick={handleClose}>
           Cancel
         </PtButton>
         <PtButton variant="primary" onClick={handleSave}>

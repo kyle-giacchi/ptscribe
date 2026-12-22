@@ -32,7 +32,7 @@ function GrpHeader({
       <span
         style={{
           fontSize: 'var(--text-xs)',
-          color: '#8893a5',
+          color: '#647084',
           fontFamily: MONO,
           letterSpacing: '0.08em',
         }}
@@ -55,7 +55,7 @@ function GrpHeader({
           marginLeft: 'auto',
           fontSize: 'var(--text-xs)',
           fontFamily: MONO,
-          color: lead ? '#0a6d70' : '#8893a5',
+          color: lead ? '#0a6d70' : '#647084',
           background: lead ? '#e6f7f6' : '#f4f6f9',
           padding: '3px 9px',
           borderRadius: 999,
@@ -84,7 +84,7 @@ function Feat({ name, desc }: { name: string; desc?: string }) {
       {desc && (
         <div
           style={{
-            color: '#8893a5',
+            color: '#647084',
             fontSize: 'var(--text-sm)',
             lineHeight: 1.45,
             maxWidth: '44ch',
@@ -181,10 +181,10 @@ const BADGE_CSS = `
   border-color: rgba(10,109,112,0.45);
 }
 /* No — dim with horizontal dash */
-.cmp-badge--no { color: #8893a5; }
+.cmp-badge--no { color: #647084; }
 .cmp-badge--no::before {
   background: #f1f3f7;
-  background-image: linear-gradient(#8893a5, #8893a5);
+  background-image: linear-gradient(#647084, #647084);
   background-size: 7px 1.6px; background-position: center; background-repeat: no-repeat;
   border-color: #e4e8ee;
 }
@@ -324,7 +324,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     fontWeight: 600,
                     letterSpacing: '0.12em',
                     textTransform: 'uppercase',
-                    color: '#8893a5',
+                    color: '#647084',
                     marginBottom: 8,
                     fontFamily: MONO,
                   }}
@@ -398,7 +398,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     fontWeight: 700,
                     letterSpacing: '0.10em',
                     textTransform: 'uppercase',
-                    color: '#8893a5',
+                    color: '#647084',
                   }}
                 >
                   Feature
@@ -432,7 +432,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     <div
                       style={{
                         fontSize: 'var(--text-2xs)',
-                        color: '#8893a5',
+                        color: '#647084',
                         marginTop: 1,
                         fontFamily: MONO,
                       }}
@@ -470,7 +470,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     <div
                       style={{
                         fontSize: 'var(--text-2xs)',
-                        color: '#8893a5',
+                        color: '#647084',
                         marginTop: 1,
                         fontFamily: MONO,
                       }}
@@ -499,7 +499,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CmpBadge v="ok" label="Shipped" />
                     <span
-                      style={{ fontSize: 'var(--text-xs)', color: '#8893a5', fontFamily: MONO }}
+                      style={{ fontSize: 'var(--text-xs)', color: '#647084', fontFamily: MONO }}
                     >
                       cloud path
                     </span>
@@ -548,7 +548,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CmpBadge v="ok" label="Shipped" />
                     <span
-                      style={{ fontSize: 'var(--text-xs)', color: '#8893a5', fontFamily: MONO }}
+                      style={{ fontSize: 'var(--text-xs)', color: '#647084', fontFamily: MONO }}
                     >
                       PT-specific
                     </span>
@@ -556,7 +556,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CmpBadge v="yes" label="Included" />
                     <span
-                      style={{ fontSize: 'var(--text-xs)', color: '#8893a5', fontFamily: MONO }}
+                      style={{ fontSize: 'var(--text-xs)', color: '#647084', fontFamily: MONO }}
                     >
                       200+ templates
                     </span>
@@ -631,7 +631,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CmpBadge v="ok" label="Shipped" />
                     <span
-                      style={{ fontSize: 'var(--text-xs)', color: '#8893a5', fontFamily: MONO }}
+                      style={{ fontSize: 'var(--text-xs)', color: '#647084', fontFamily: MONO }}
                     >
                       + plan of care
                     </span>
@@ -777,7 +777,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     <div
                       style={{
                         fontSize: 'var(--text-xs)',
-                        color: '#8893a5',
+                        color: '#647084',
                         fontFamily: MONO,
                         letterSpacing: '0.02em',
                       }}
@@ -827,7 +827,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                     <div
                       style={{
                         fontSize: 'var(--text-xs)',
-                        color: '#8893a5',
+                        color: '#647084',
                         fontFamily: MONO,
                         letterSpacing: '0.02em',
                       }}
@@ -851,19 +851,19 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
               >
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <CmpBadge v="ok" label="Shipped" />
-                  <span style={{ fontSize: 'var(--text-sm)', color: '#8893a5' }}>
+                  <span style={{ fontSize: 'var(--text-sm)', color: '#647084' }}>
                     Available today.
                   </span>
                 </div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <CmpBadge v="wip" label="In development" />
-                  <span style={{ fontSize: 'var(--text-sm)', color: '#8893a5' }}>
+                  <span style={{ fontSize: 'var(--text-sm)', color: '#647084' }}>
                     Active build — coming soon.
                   </span>
                 </div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                   <CmpBadge v="planned" label="Planned" />
-                  <span style={{ fontSize: 'var(--text-sm)', color: '#8893a5' }}>
+                  <span style={{ fontSize: 'var(--text-sm)', color: '#647084' }}>
                     On the roadmap.
                   </span>
                 </div>
@@ -887,7 +887,7 @@ export function CompareModal({ open, onClose, onTryDemo }: Props) {
                 <div
                   style={{
                     fontSize: 'var(--text-2xs)',
-                    color: '#8893a5',
+                    color: '#647084',
                     letterSpacing: '0.12em',
                     textTransform: 'uppercase',
                     fontFamily: MONO,

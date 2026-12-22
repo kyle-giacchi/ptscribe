@@ -7,7 +7,6 @@ import { activateTestUserSession, deactivateTestUserSession } from '@/lib/profil
 import { unlockGateForDemo, clearGateCode } from '@/lib/gate';
 import { CompareModal } from '@/components/landing/CompareModal';
 import { HowItWorksModal } from '@/components/landing/HowItWorksModal';
-import { HowItWorksModalV2 } from '@/components/landing/HowItWorksModalV2';
 
 interface LandingProps {
   onSignIn?: (code: string) => Promise<{ ok: boolean; error?: string }>;
@@ -115,7 +114,7 @@ function NoteRows({ darkBg }: { darkBg?: boolean }) {
               fontSize: 'var(--text-2xs)',
               fontWeight: 700,
               letterSpacing: '0.12em',
-              color: '#8893a5',
+              color: '#647084',
               textTransform: 'uppercase',
               marginBottom: 6,
             }}
@@ -144,7 +143,7 @@ function TranscriptRows() {
         style={{
           fontSize: 'var(--text-2xs)',
           fontWeight: 700,
-          color: '#8893a5',
+          color: '#647084',
           letterSpacing: '0.1em',
           textTransform: 'uppercase',
           marginBottom: 10,
@@ -224,7 +223,6 @@ export function Landing({ onSignIn }: LandingProps) {
   const [whyVisible, setWhyVisible] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [hiwOpen, setHiwOpen] = useState(false);
-  const [hiwV2Open, setHiwV2Open] = useState(false); // TEMP: v2 exploration toggle
 
   const inputRef = useRef<HTMLInputElement>(null);
   const sentinel1 = useRef<HTMLDivElement>(null);
@@ -630,8 +628,8 @@ export function Landing({ onSignIn }: LandingProps) {
                 Admin Quick Login (dev)
               </button>
             )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#8893a5' }}>
-              <Lock size={11} color="#8893a5" strokeWidth={2} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#647084' }}>
+              <Lock size={11} color="#647084" strokeWidth={2} />
               <span style={{ fontSize: 'var(--text-sm)' }}>
                 Stored encrypted on your device · sent securely when AI is used
               </span>
@@ -685,7 +683,7 @@ export function Landing({ onSignIn }: LandingProps) {
                   borderRadius: 10,
                   border: 'none',
                   background: code.length === 6 && !busy ? '#0ea5a8' : '#f1f3f7',
-                  color: code.length === 6 && !busy ? 'white' : '#8893a5',
+                  color: code.length === 6 && !busy ? 'white' : '#647084',
                   fontWeight: 700,
                   fontSize: 'var(--text-md)',
                   cursor: code.length === 6 && !busy ? 'pointer' : 'default',
@@ -708,7 +706,7 @@ export function Landing({ onSignIn }: LandingProps) {
               style={{
                 all: 'unset',
                 fontSize: 'var(--text-sm)',
-                color: '#8893a5',
+                color: '#647084',
                 cursor: 'pointer',
                 alignSelf: 'flex-start',
               }}
@@ -826,14 +824,14 @@ export function Landing({ onSignIn }: LandingProps) {
                     style={{
                       fontSize: 'var(--text-2xl)',
                       fontWeight: 400,
-                      color: '#8893a5',
+                      color: '#647084',
                       fontVariantNumeric: 'tabular-nums',
                       fontFamily: "'JetBrains Mono', monospace",
                     }}
                   >
                     00:00
                   </div>
-                  <div style={{ fontSize: 'var(--text-base)', color: '#8893a5' }}>
+                  <div style={{ fontSize: 'var(--text-base)', color: '#647084' }}>
                     Tap to begin recording
                   </div>
                   <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -907,7 +905,7 @@ export function Landing({ onSignIn }: LandingProps) {
                       style={{
                         fontSize: 'var(--text-2xs)',
                         fontWeight: 700,
-                        color: '#8893a5',
+                        color: '#647084',
                         letterSpacing: '0.1em',
                         textTransform: 'uppercase',
                         marginBottom: 8,
@@ -1254,7 +1252,7 @@ export function Landing({ onSignIn }: LandingProps) {
               <span
                 style={{
                   fontSize: 'var(--text-lg)',
-                  color: '#8893a5',
+                  color: '#647084',
                   fontWeight: 600,
                   lineHeight: 1,
                 }}
@@ -1291,11 +1289,11 @@ export function Landing({ onSignIn }: LandingProps) {
               <span style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: '#0a6d70' }}>
                 ~$15/yr
               </span>
-              <span style={{ fontSize: 'var(--text-sm)', color: '#8893a5' }}>vs</span>
+              <span style={{ fontSize: 'var(--text-sm)', color: '#647084' }}>vs</span>
               <span
                 style={{
                   fontSize: 'var(--text-base)',
-                  color: '#8893a5',
+                  color: '#647084',
                   textDecoration: 'line-through',
                   textDecorationColor: 'rgba(136,147,165,0.55)',
                 }}
@@ -1339,7 +1337,7 @@ export function Landing({ onSignIn }: LandingProps) {
               <span
                 style={{
                   fontSize: 'var(--text-lg)',
-                  color: '#8893a5',
+                  color: '#647084',
                   fontWeight: 600,
                   lineHeight: 1,
                 }}
@@ -1358,79 +1356,6 @@ export function Landing({ onSignIn }: LandingProps) {
                 }}
               >
                 Why I built this
-              </div>
-              <div style={{ fontSize: 'var(--text-base)', color: '#5a6577', lineHeight: 1.5 }}>
-                Architecture, decisions, trade-offs, and what's next.
-              </div>
-            </div>
-            <div
-              style={{
-                marginTop: 'auto',
-                paddingTop: 4,
-                fontSize: 'var(--text-xs)',
-                color: '#0a6d70',
-                fontWeight: 600,
-                fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                letterSpacing: '-0.01em',
-              }}
-            >
-              A 5-chapter builder's journal
-            </div>
-          </button>
-
-          {/* v2 exploration: opens the re-imagined HowItWorksModalV2 */}
-          <button
-            onClick={() => setHiwV2Open(true)}
-            style={{
-              textAlign: 'left',
-              fontFamily: 'inherit',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-              width: '100%',
-              background: '#ffffff',
-              borderRadius: 16,
-              padding: '24px 24px 22px',
-              border: '1px solid #e4e8ee',
-              cursor: 'pointer',
-              transition:
-                'transform 220ms cubic-bezier(0.22,1,0.36,1), border-color 220ms, box-shadow 220ms',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-3px)';
-              e.currentTarget.style.borderColor = '#0ea5a8';
-              e.currentTarget.style.boxShadow = '0 16px 34px rgba(14,165,168,0.15)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.borderColor = '#e4e8ee';
-              e.currentTarget.style.boxShadow = 'none';
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Network size={22} color="#0ea5a8" strokeWidth={1.75} />
-              <span
-                style={{
-                  fontSize: 'var(--text-lg)',
-                  color: '#8893a5',
-                  fontWeight: 600,
-                  lineHeight: 1,
-                }}
-              >
-                →
-              </span>
-            </div>
-            <div>
-              <div
-                style={{
-                  fontSize: 'var(--text-lg)',
-                  fontWeight: 700,
-                  color: '#1a2030',
-                  letterSpacing: '-0.01em',
-                  marginBottom: 6,
-                }}
-              >
-                Why I built this — v2
               </div>
               <div style={{ fontSize: 'var(--text-base)', color: '#5a6577', lineHeight: 1.5 }}>
                 Architecture, decisions, trade-offs, and what's next.
@@ -1551,7 +1476,7 @@ export function Landing({ onSignIn }: LandingProps) {
             gap: 8,
           }}
         >
-          <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: '#8893a5', lineHeight: 1.65 }}>
+          <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: '#647084', lineHeight: 1.65 }}>
             <strong style={{ color: '#5a6577', fontWeight: 600 }}>
               PTScribe is not HIPAA-certified.
             </strong>{' '}
@@ -1559,7 +1484,7 @@ export function Landing({ onSignIn }: LandingProps) {
             Anthropic — you'll need to obtain your own BAA with each provider before using real
             patient data. Full disclosure is shown during setup.
           </p>
-          <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: '#8893a5', lineHeight: 1.65 }}>
+          <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: '#647084', lineHeight: 1.65 }}>
             <strong style={{ color: '#5a6577', fontWeight: 600 }}>Patient consent required</strong>{' '}
             — obtain explicit verbal or written consent before recording any session.
           </p>
@@ -1580,7 +1505,7 @@ export function Landing({ onSignIn }: LandingProps) {
         <div
           style={{
             fontSize: 'var(--text-base)',
-            color: '#8893a5',
+            color: '#647084',
             display: 'flex',
             alignItems: 'center',
             gap: 14,
@@ -1641,7 +1566,6 @@ export function Landing({ onSignIn }: LandingProps) {
         onTryDemo={handleDemo}
       />
       <HowItWorksModal open={hiwOpen} onClose={() => setHiwOpen(false)} />
-      <HowItWorksModalV2 open={hiwV2Open} onClose={() => setHiwV2Open(false)} />
     </div>
   );
 }

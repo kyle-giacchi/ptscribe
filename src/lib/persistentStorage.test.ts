@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestPersistentStorage } from './persistentStorage';
+import { checkStorageRoom, requestPersistentStorage } from './persistentStorage';
 
 const original = Object.getOwnPropertyDescriptor(navigator, 'storage');
 
@@ -43,5 +43,29 @@ describe('requestPersistentStorage', () => {
       persist: vi.fn().mockRejectedValue(new Error('denied')),
     });
     expect(await requestPersistentStorage()).toBeNull();
+  });
+});
+
+describe('checkStorageRoom', () => {
+  it.each([
+    [800, 'ok'],
+    [801, 'low'],
+    [900, 'low'],
+    [901, 'full'],
+  ])('rates %i bytes against 1000 free as %s', async (bytes, expected) => {
+    stubStorage({ estimate: vi.fn().mockResolvedValue({ quota: 1500, usage: 500 }) });
+    expect(await checkStorageRoom(bytes)).toBe(expected);
+  });
+
+  it('is ok when no free space is reported', async () => {
+    stubStorage({ estimate: vi.fn().mockResolvedValue({}) });
+    expect(await checkStorageRoom(1000)).toBe('ok');
+  });
+
+  it('is ok when the estimate is unavailable or fails', async () => {
+    stubStorage(undefined);
+    expect(await checkStorageRoom(1000)).toBe('ok');
+    stubStorage({ estimate: vi.fn().mockRejectedValue(new Error('denied')) });
+    expect(await checkStorageRoom(1000)).toBe('ok');
   });
 });

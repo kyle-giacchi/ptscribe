@@ -7,15 +7,9 @@ interface Props {
   onClose: () => void;
 }
 
-export type ChapterId =
-  | 'ch-intro'
-  | 'ch-market'
-  | 'ch-security'
-  | 'ch-voice'
-  | 'ch-notes'
-  | 'ch-future';
+type ChapterId = 'ch-intro' | 'ch-market' | 'ch-security' | 'ch-voice' | 'ch-notes' | 'ch-future';
 
-export const CHAPTERS: { id: ChapterId; num: string; name: string; desc: string }[] = [
+const CHAPTERS: { id: ChapterId; num: string; name: string; desc: string }[] = [
   { id: 'ch-intro', num: '00', name: 'Why I built this', desc: '$1,800/yr per clinician. Really?' },
   {
     id: 'ch-security',
@@ -33,66 +27,9 @@ export const CHAPTERS: { id: ChapterId; num: string; name: string; desc: string 
   { id: 'ch-future', num: '04', name: 'Down the road', desc: 'A clinic in a box.' },
 ];
 
-export const REPO = 'https://github.com/kyle-giacchi/ptscribe';
+const REPO = 'https://github.com/kyle-giacchi/ptscribe';
 
-// ─── Inline SVG glyphs for ch-security flow nodes ─────────────────────────────
-
-export function VaultIcon() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3.5" y="5.5" width="25" height="21" rx="2" />
-      <circle cx="13" cy="16" r="4.5" />
-      <circle cx="13" cy="16" r="1.2" fill="currentColor" stroke="none" />
-      <path d="M13 11.5v-1.2M13 21.7v-1.2M17.5 16h1.2M7.5 16h1.2" />
-      <path d="M21.5 12v8M24.5 12v8" />
-    </svg>
-  );
-}
-
-export function StorageIcon() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="6" width="26" height="20" rx="2" />
-      <path d="M3 12h26" />
-      <circle cx="6.5" cy="9" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="9.3" cy="9" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="12.1" cy="9" r="0.9" fill="currentColor" stroke="none" />
-      <ellipse cx="16" cy="17.5" rx="6" ry="1.6" />
-      <path d="M10 17.5v3.6c0 .9 2.7 1.6 6 1.6s6-.7 6-1.6v-3.6" />
-    </svg>
-  );
-}
-
-export function CloudIcon() {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M9.5 23.5a5.2 5.2 0 01-.6-10.4 7.3 7.3 0 0114.2-1 4.7 4.7 0 011 9.3l-.4.1H9.5z" />
-    </svg>
-  );
-}
-
-export function GithubMark({ size = 11 }: { size?: number }) {
+function GithubMark({ size = 11 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 005.47 7.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.08-2.7-1.08-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.22.83 1.22.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.66 7.66 0 014 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.21c0 .21.15.46.55.38A8 8 0 0016 8c0-4.42-3.58-8-8-8z" />
@@ -102,7 +39,7 @@ export function GithubMark({ size = 11 }: { size?: number }) {
 
 // ─── Small reusable primitives ────────────────────────────────────────────────
 
-export function SectionHead({ tag, title }: { tag: string; title: string }) {
+function SectionHead({ tag, title }: { tag: string; title: string }) {
   return (
     <h3 className="ch__sec-head">
       <span className="ch__sec-tag">{tag}</span>
@@ -112,7 +49,7 @@ export function SectionHead({ tag, title }: { tag: string; title: string }) {
   );
 }
 
-export function ChapterHeader({
+function ChapterHeader({
   num,
   eyebrow,
   eyebrowVariant,
@@ -148,7 +85,7 @@ export function ChapterHeader({
   );
 }
 
-export function Pager({
+function Pager({
   prev,
   next,
   hint,
@@ -178,15 +115,7 @@ export function Pager({
   );
 }
 
-export function Disclose({
-  tag,
-  title,
-  children,
-}: {
-  tag: string;
-  title: string;
-  children: ReactNode;
-}) {
+function Disclose({ tag, title, children }: { tag: string; title: string; children: ReactNode }) {
   return (
     <details className="disclose">
       <summary className="disclose__sum">
@@ -210,7 +139,7 @@ export function Disclose({
 
 // ─── Chapter content ──────────────────────────────────────────────────────────
 
-export function IntroChapter() {
+function IntroChapter() {
   return (
     <section id="ch-intro" className="hiw__intro hiw__page is-active" data-page="ch-intro">
       <span className="eyebrow mono hiw__intro-eyebrow eyebrow--v3">
@@ -308,7 +237,7 @@ export function IntroChapter() {
   );
 }
 
-export function MarketChapter() {
+function MarketChapter() {
   return (
     <section id="ch-market" className="ch hiw__page" data-page="ch-market">
       <h3 className="market-facts__title">
@@ -603,7 +532,7 @@ export function MarketChapter() {
   );
 }
 
-export function SecurityChapter() {
+function SecurityChapter() {
   return (
     <section id="ch-security" className="ch hiw__page" data-page="ch-security">
       <ChapterHeader
@@ -673,7 +602,7 @@ export function SecurityChapter() {
   );
 }
 
-export function VoiceChapter() {
+function VoiceChapter() {
   return (
     <section id="ch-voice" className="ch hiw__page" data-page="ch-voice">
       <ChapterHeader
@@ -975,7 +904,7 @@ export function VoiceChapter() {
   );
 }
 
-export function NotesChapter() {
+function NotesChapter() {
   return (
     <section id="ch-notes" className="ch hiw__page" data-page="ch-notes">
       <ChapterHeader
@@ -1226,7 +1155,7 @@ const body: GenerateRequest = {
   );
 }
 
-export function FutureChapter() {
+function FutureChapter() {
   return (
     <section id="ch-future" className="ch hiw__page" data-page="ch-future">
       <ChapterHeader
@@ -1371,7 +1300,7 @@ export function FutureChapter() {
 
 // ─── Style sheet (scoped under .hiw root to avoid leaking the cream palette) ─
 
-export const STYLES = `
+const STYLES = `
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 .hiw-root {
@@ -1384,7 +1313,7 @@ export const STYLES = `
   /* ink - app navy */
   --ink:      #1a2030;
   --ink-2:    #5a6577;
-  --ink-3:    #8893a5;
+  --ink-3:    #647084;
   --ink-4:    #a4adbd;
   /* hairlines */
   --line:     rgba(26, 32, 48, 0.18);
@@ -1442,8 +1371,7 @@ export const STYLES = `
   outline-offset: 2px;
   border-radius: 6px;
 }
-.hiw-root .snippet a:focus-visible,
-.hiw-root .node--ink a:focus-visible { outline-color: var(--sage-soft); }
+.hiw-root .snippet a:focus-visible { outline-color: var(--sage-soft); }
 
 /* ── Panel layout ─────────────────────────────────────────── */
 .hiw-root.hiw__panel {
@@ -1770,7 +1698,6 @@ export const STYLES = `
   display: flex; flex-direction: column; gap: 4px; position: relative;
   box-shadow: 0 1px 0 rgba(26,32,48,0.04);
 }
-.node--ink { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .node--sage { background: var(--sage-tint); border-color: rgba(10,109,112,0.4); }
 .node--rec  { background: var(--record-tint); border-color: rgba(220,41,66,0.45); }
 .node--ghost { background: transparent; border-style: dashed; }
@@ -1783,41 +1710,20 @@ export const STYLES = `
   font-size: 10px; letter-spacing: 0.06em;
   color: var(--ink-3); text-transform: uppercase;
 }
-.node--ink .node__tag { color: var(--ink-4); }
 .node__glyph {
   width: 16px; height: 16px; border-radius: 4px;
   background: var(--paper-3); border: 1px solid var(--line);
   display: inline-block;
 }
-.node--ink .node__glyph { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.2); }
 .node--sage .node__glyph { background: var(--sage); border-color: var(--sage-deep); }
 .node--rec  .node__glyph { background: var(--record); border-color: var(--record); }
-.node__glyph:has(svg) {
-  width: 30px; height: 30px;
-  background: transparent !important;
-  border: none !important; border-radius: 0;
-  color: var(--ink-2);
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.node--ink .node__glyph:has(svg) { color: var(--paper); }
-.node--sage .node__glyph:has(svg) { color: var(--sage-deep); }
-.node--rec .node__glyph:has(svg) { color: var(--record); }
-.node__glyph svg { width: 100%; height: 100%; display: block; }
 .node__name { font-size: 13.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 1.2; }
 .node__desc { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
-.node--ink .node__desc { color: var(--ink-4); }
-.node__meta {
-  margin-top: auto;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10.5px; color: var(--ink-3); padding-top: 6px;
-}
-.node--ink .node__meta { color: var(--ink-4); }
 .node code {
   font-family: "JetBrains Mono", monospace;
   font-size: 11px; background: var(--paper-3);
   padding: 0 4px; border-radius: 3px;
 }
-.node--ink code { background: rgba(255,255,255,0.1); color: var(--paper); }
 
 .flow__arrow {
   align-self: center; display: flex;

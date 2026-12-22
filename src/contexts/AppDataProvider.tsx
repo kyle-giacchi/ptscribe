@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -29,6 +30,7 @@ import { vault } from '@/lib/vault/vault';
 import { STORAGE_KEYS } from '@/lib/storageKeys';
 import { requestPersistentStorage } from '@/lib/persistentStorage';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
+import { mergeAppData } from '@/services/mergeAppData';
 import { downloadFile } from '@/utils/download';
 
 type SliceUpdater<T> = T | ((prev: T) => T);
@@ -146,12 +148,49 @@ const bannerButtonStyle: CSSProperties = {
   fontSize: 'var(--text-sm)',
 };
 
-export function AppDataProvider({ children }: { children: ReactNode }) {
+/**
+ * State that handlers can also read synchronously, so saves and cross-tab merges
+ * see the same object React renders. (A custom hook because the react-hooks/refs
+ * lint rejects these refs inline.)
+ */
+function useLiveAppData() {
   const [appData, setAppData] = useState<AppData | null>(null);
+  const ref = useRef<AppData | null>(null);
+  const commit = useCallback((next: AppData) => {
+    ref.current = next;
+    setAppData(next);
+  }, []);
+  const read = useCallback(() => ref.current, []);
+  return [appData, commit, read] as const;
+}
+
+export function AppDataProvider({ children }: { children: ReactNode }) {
+  const [appData, commit, read] = useLiveAppData();
   const [corruptWarning, setCorruptWarning] = useState(false);
   const [twoTabWarning, setTwoTabWarning] = useState(false);
   const [saveBlocked, setSaveBlocked] = useState(false);
   const [rawDownloaded, setRawDownloaded] = useState(false);
+  const [pendingFresh, setPendingFresh] = useState(false);
+  // What this tab last knows is in storage. Current state !== base means unsaved changes.
+  const baseRef = useRef<AppData | null>(null);
+  const reloadCountRef = useRef(0);
+
+  const scheduleSave = useDebouncedSave<AppData>((next) => {
+    // Saving while locked would write plaintext over the encrypted data.
+    if (vault.isInitialized() && !vault.isUnlocked()) {
+      toast.error('Not saved. The vault is locked. Reload the page to unlock it.', {
+        id: 'vault-locked',
+      });
+      return;
+    }
+    const reloads = reloadCountRef.current;
+    // shortcut: two tabs encrypting at the same instant can still overwrite each
+    // other; add a Web Locks mutex around load-merge-save if that shows up.
+    return dataRepository.save(next).then(() => {
+      // A save started before a reload no longer describes the merge base.
+      if (reloads === reloadCountRef.current) baseRef.current = next;
+    }, handleSaveError);
+  });
   // Request durable storage for every user (demo / unauthenticated / authenticated)
   // once at startup — the only defense against the browser evicting the cached
   // Whisper weights. Idempotent and best-effort. See ADR-0002.
@@ -180,7 +219,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         toast.info('One or more sessions were interrupted — reopened as drafts.');
       }
 
-      setAppData(data);
+      // Includes the interrupted-session reset: it is derived, not a user edit, and
+      // must not be merged over a tab that is still recording.
+      baseRef.current = data;
+      commit(data);
       if (dataRepository.hasCorruptData()) setCorruptWarning(true);
       setSaveBlocked(dataRepository.isSaveBlocked());
       if (vault.isTwoTabConflict()) setTwoTabWarning(true);
@@ -197,7 +239,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [commit]);
 
   useEffect(() => {
     return vault.onConflictChange((conflicted) => {
@@ -210,16 +252,34 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   // fires on every tab *except* the one that wrote.
   useEffect(() => {
     let cancelled = false;
+    let latest = 0;
+    let pendingBase: AppData | null = null;
     const handler = (e: StorageEvent) => {
       if (e.key !== STORAGE_KEYS.appData || e.newValue === null) return;
+      // Read before load() yields: a save finishing meanwhile would move baseRef
+      // and make unsaved changes look clean.
+      pendingBase ??= baseRef.current;
+      const seq = ++latest;
       void (async () => {
         const reloaded = await dataRepository.load();
-        if (cancelled) return;
+        if (cancelled || seq !== latest) return;
+        const base = pendingBase;
+        pendingBase = null;
         setSaveBlocked(dataRepository.isSaveBlocked());
         if (dataRepository.hasCorruptData()) setCorruptWarning(true);
         // The stored string changed, so an earlier download no longer covers it.
         setRawDownloaded(false);
-        if (reloaded) setAppData(reloaded);
+        if (!reloaded) return;
+        const local = read();
+        reloadCountRef.current += 1;
+        baseRef.current = reloaded;
+        if (!local || !base || local === base) {
+          commit(reloaded);
+          return;
+        }
+        const merged = mergeAppData(base, local, reloaded);
+        commit(merged);
+        scheduleSave(merged); // replaces any waiting save of the stale state
       })();
     };
     window.addEventListener('storage', handler);
@@ -227,48 +287,53 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.removeEventListener('storage', handler);
     };
-  }, []);
-
-  const scheduleSave = useDebouncedSave<AppData>((next) => {
-    void dataRepository.save(next).catch(handleSaveError);
-  });
+  }, [commit, read, scheduleSave]);
 
   const merge = useCallback(
     <K extends keyof AppData>(key: K, value: SliceUpdater<AppData[K]>) => {
-      setAppData((prev) => {
-        if (!prev) return prev;
-        const resolved =
-          typeof value === 'function' ? (value as (p: AppData[K]) => AppData[K])(prev[key]) : value;
-        if (Object.is(resolved, prev[key])) return prev;
-        const next = { ...prev, [key]: resolved, lastModified: Date.now() };
-        scheduleSave(next);
-        return next;
-      });
+      const current = read();
+      if (!current) return;
+      const resolved =
+        typeof value === 'function'
+          ? (value as (p: AppData[K]) => AppData[K])(current[key])
+          : value;
+      const prev = read()!; // re-read: the updater may itself have written
+      if (Object.is(resolved, prev[key])) return;
+      const next = { ...prev, [key]: resolved, lastModified: Date.now() };
+      commit(next);
+      scheduleSave(next);
     },
-    [scheduleSave],
+    [commit, read, scheduleSave],
   );
 
   const bulkUpdate = useCallback(
     (patch: Partial<Omit<AppData, 'version' | 'lastModified'>>) => {
-      setAppData((prev) => {
-        if (!prev) return prev;
-        const filtered: Partial<AppData> = {};
-        let changed = false;
-        for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
-          const value = patch[key];
-          if (value === undefined) continue;
-          if (Object.is(value, prev[key])) continue;
-          Object.assign(filtered, { [key]: value });
-          changed = true;
-        }
-        if (!changed) return prev;
-        const next: AppData = { ...prev, ...filtered, lastModified: Date.now() };
-        scheduleSave(next);
-        return next;
-      });
+      const prev = read();
+      if (!prev) return;
+      const filtered: Partial<AppData> = {};
+      let changed = false;
+      for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+        const value = patch[key];
+        if (value === undefined) continue;
+        if (Object.is(value, prev[key])) continue;
+        Object.assign(filtered, { [key]: value });
+        changed = true;
+      }
+      if (!changed) return;
+      const next: AppData = { ...prev, ...filtered, lastModified: Date.now() };
+      commit(next);
+      scheduleSave(next);
     },
-    [scheduleSave],
+    [commit, read, scheduleSave],
   );
+
+  const resetAll = useCallback(() => {
+    const fresh = defaultAppData();
+    commit(fresh);
+    setSaveBlocked(dataRepository.isSaveBlocked());
+    setCorruptWarning(dataRepository.hasCorruptData());
+    scheduleSave(fresh);
+  }, [commit, scheduleSave]);
 
   const value = useMemo<AppDataContextValue | null>(() => {
     if (!appData) return null;
@@ -284,15 +349,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       updateMeasurementsSlice: (next) => merge('measurements', next),
       updateSettingsSlice: (next) => merge('settings', next),
       bulkUpdate,
-      resetAll: () => {
-        const fresh = defaultAppData();
-        setAppData(fresh);
-        setSaveBlocked(dataRepository.isSaveBlocked());
-        setCorruptWarning(dataRepository.hasCorruptData());
-        scheduleSave(fresh);
-      },
+      resetAll,
     };
-  }, [appData, merge, bulkUpdate]);
+  }, [appData, merge, bulkUpdate, resetAll]);
 
   if (!value) {
     return (
@@ -320,7 +379,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   };
 
   const startFresh = () => {
-    if (!confirm('Replace the unreadable saved data with what is in the app now?')) return;
+    setPendingFresh(false);
     dataRepository.unblockSave();
     setSaveBlocked(false);
     setCorruptWarning(false);
@@ -333,22 +392,27 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         {saveBlocked && (
           <div role="alert" style={{ ...bannerStyle, background: '#7f1d1d', color: '#fef2f2' }}>
             <span style={{ flex: 1 }}>
-              Your saved data could not be read or backed up. Nothing you do now is being saved.
-              Download the original first, then start fresh.
+              {pendingFresh
+                ? 'Replace the unreadable saved data with what is in the app now?'
+                : 'Your saved data could not be read or backed up. Nothing you do now is being saved. Download the original first, then start fresh.'}
             </span>
-            <button type="button" onClick={downloadRaw} style={bannerButtonStyle}>
-              Download
+            <button
+              type="button"
+              onClick={pendingFresh ? () => setPendingFresh(false) : downloadRaw}
+              style={bannerButtonStyle}
+            >
+              {pendingFresh ? 'Cancel' : 'Download'}
             </button>
             <button
               type="button"
-              onClick={startFresh}
+              onClick={pendingFresh ? startFresh : () => setPendingFresh(true)}
               disabled={!rawDownloaded}
               style={{
                 ...bannerButtonStyle,
                 ...(!rawDownloaded && { opacity: 0.5, cursor: 'not-allowed' }),
               }}
             >
-              Start fresh
+              {pendingFresh ? 'Yes, start fresh' : 'Start fresh'}
             </button>
           </div>
         )}

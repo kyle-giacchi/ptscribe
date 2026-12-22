@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { HardDriveDownload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Eyebrow, PtButton, SurfaceCard } from '@/components/design';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { useSessions } from '@/contexts/SessionsProvider';
 import { clearWhisperModelCache } from '@/services/ai/client/localWhisper';
 
 export function OnDeviceModelCard() {
   const { sessions } = useSessions();
   const [modelBusy, setModelBusy] = useState(false);
+  const [pendingClear, setPendingClear] = useState(false);
 
-  async function handleClearModel() {
+  async function handleClearModel(confirmed: boolean) {
     // Guard: never pull the model out from under an in-flight session. The
     // model cache is app-global (see ADR-0002), so re-downloading mid-transcribe
     // would break the active worker.
@@ -20,13 +22,8 @@ export function OnDeviceModelCard() {
       );
       return;
     }
-    if (
-      !confirm(
-        'Clear the on-device transcription model and download it again (~150 MB)? Your patients, sessions, and notes are not affected.',
-      )
-    ) {
-      return;
-    }
+    setPendingClear(!confirmed);
+    if (!confirmed) return;
     setModelBusy(true);
     const t = toast.loading('Re-downloading on-device model…');
     try {
@@ -61,11 +58,19 @@ export function OnDeviceModelCard() {
             variant="ghost"
             iconLeft={<HardDriveDownload size={14} strokeWidth={2} />}
             disabled={modelBusy}
-            onClick={handleClearModel}
+            onClick={() => void handleClearModel(false)}
           >
             {modelBusy ? 'Re-downloading…' : 'Clear & re-download model'}
           </PtButton>
         </div>
+        {pendingClear && (
+          <ConfirmBanner
+            message="Clear the on-device transcription model and download it again (~150 MB)? Your patients, sessions, and notes are not affected."
+            confirmLabel="Yes, re-download"
+            onCancel={() => setPendingClear(false)}
+            onConfirm={() => void handleClearModel(true)}
+          />
+        )}
       </div>
     </SurfaceCard>
   );

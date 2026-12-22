@@ -83,8 +83,7 @@ export function SecurityComplianceCard() {
             lineHeight: 1.5,
           }}
         >
-          Idle-lock timing lives in the Vault &amp; security card above; audio retention lives in
-          the Data retention card below.
+          Audio retention lives in the Data retention card below.
         </p>
       </div>
     </SurfaceCard>

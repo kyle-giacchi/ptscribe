@@ -51,7 +51,7 @@ A session is always owned by a Patient — patient selection is a hard prerequis
 
 ## Curate panel
 
-The clinician's primary working surface during Curate. Full-width editable transcript with the three named actions (**Improve with AI**, **Revert to original**, **Scrub PII**), plus a banner slot for "T1 fallback in use" or "No speech detected — type your transcript", and the read-only locked-transcript state once Generate fires. (The Review-page visual layout itself — Note sections as cards, Notes/Activities tabs, Transcription/Clips tabs — is a presentation concern; see [Note editor](#note-editor) and [Clips](#clips) for current layout, not fixed permanently to any one design.)
+The clinician's primary working surface during Curate. Full-width editable transcript with the three named actions (**Improve with AI**, **Revert to original**, **Scrub PII**), plus a banner slot for "T1 fallback in use" or "No speech detected — type your transcript". It stays editable after Generate; see [Note staleness](#note-staleness). (The Review-page visual layout itself — Note sections as cards, Notes/Activities tabs, Transcription/Clips tabs — is a presentation concern; see [Note editor](#note-editor) and [Clips](#clips) for current layout, not fixed permanently to any one design.)
 
 ## Generation input
 
@@ -124,7 +124,7 @@ Inside a live Recording session the clinician has four primary controls:
 
 ### Re-opening Capture from Curate
 
-While in Curate (transcript unlocked), the clinician can hit **Add recording** to spawn a new clip. The pipeline re-runs against _all_ clips combined — silence-remove + T2 — and the resulting transcript **replaces** the current curated transcript. Mid-Curate edits to the transcript are lost in this operation; a hard warning ("your edits will be replaced") confirms before proceeding.
+While in Curate, the clinician can hit **Add recording** to spawn a new clip. The pipeline re-runs against _all_ clips combined — silence-remove + T2 — and the resulting transcript **replaces** the current curated transcript. Mid-Curate edits to the transcript are lost in this operation; a hard warning ("your edits will be replaced") confirms before proceeding.
 
 Append-only ("just add the new clip's text to the end") is explicitly rejected: silence-removal and chunking operate on the whole combined blob, so re-running T2 on the union is the only way to produce coherent text.
 
@@ -236,7 +236,7 @@ A **Profile** is a cryptographically-isolated partition of _all_ on-device data 
 
 Three kinds, distinguished by how the Profile is identified:
 
-- **Default local profile** — the single Profile that **not-logged-in** (anonymous, local-first) use always lands in. There is exactly one; PTScribe is fully usable here with no cloud account. Two anonymous clinicians on the same device share this one Profile — separation requires logging in.
+- **Default local profile** — the single Profile that **not-logged-in** (anonymous, local-first) use always lands in. There is exactly one. Today the app requires sign-in outside demo mode ([ADR-0010](docs/adr/0010-mandatory-auth-gate.md)), so this Profile is a fallback, not something a user can reach. Two anonymous clinicians on the same device share this one Profile — separation requires logging in.
 - **Authenticated profile** — keyed to a registered user's account identity. The **same account always maps to the same Profile** on a given device, and is the only kind that participates in [config sync](#account-config--sync). Multiple registered users on one device each get their own Authenticated profile, mutually undecryptable.
 - **Reserved test Profiles** — [Demo mode and Test User](#demo-mode) are **two separate** reserved Profiles (`demo` and `test-user`), each isolated from the other and from every real Profile. Neither syncs; neither shares storage with a real Profile, and they do **not** share storage with each other. (This supersedes the older "demo and real data share one namespace / Demo and Test User are one `DEMO_USER` identity" behavior — they now diverge at the storage layer even though they still share the `DEMO_USER` _auth_ identity.)
 

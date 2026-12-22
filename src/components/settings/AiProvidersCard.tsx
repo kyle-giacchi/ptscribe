@@ -205,7 +205,7 @@ export function AiProvidersCard() {
                 Transcripts go straight from this browser to the server below — they never reach
                 PTScribe&apos;s servers.
               </div>
-              <SelfHostedEndpointCard provider={genProvider} />
+              <SelfHostedEndpointCard key={genProvider} provider={genProvider} />
               <Field
                 label="Fallback if it fails"
                 hint="Offered in a dialog when the self-hosted call fails. Never used automatically — choosing it sends the transcript to the cloud."

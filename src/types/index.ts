@@ -46,7 +46,6 @@ export type {
   PlanOfCare,
   Prescription,
   RecordingLimitsSettings,
-  SecuritySettings,
   SelfHostedEndpoint,
   Session,
   SessionClip,

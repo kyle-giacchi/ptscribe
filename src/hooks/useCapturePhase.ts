@@ -18,6 +18,7 @@ import {
   LOCAL_WHISPER_DEFAULT_MODEL,
 } from '@/services/ai/client/localWhisper';
 import { MAX_AUDIO_BYTES } from '@/lib/audioLimits';
+import { checkStorageRoom } from '@/lib/persistentStorage';
 import { resetLiveWhisperStats } from '@/lib/debug/liveWhisperStats';
 import { createLiveTranscriber, type LiveTranscriber } from '@/services/transcript/liveTranscriber';
 import { playAlertChime } from '@/components/sessions/recording/playAlertChime';
@@ -122,9 +123,6 @@ export function useCapturePhase({
       },
     }),
   );
-
-  // Prevents concurrent saves for the same clipId from corrupting each other mid-encryption.
-  const isSavingRef = useRef<Set<string>>(new Set());
 
   // The in-progress finish. Its transcript drain can take minutes after the mic
   // is off, so a second Stop or a new recording can arrive while it runs.
@@ -378,26 +376,19 @@ export function useCapturePhase({
         stage((clips) => clips.filter((c) => c.id !== id).map((c, i) => ({ ...c, index: i })));
         return true;
       }
-      if (navigator?.storage?.estimate) {
-        try {
-          const est = await navigator.storage.estimate();
-          const available = (est.quota ?? 0) - (est.usage ?? 0);
-          if (available > 0 && finalBlob.size > available * 0.9) {
-            stageClip(id, {
-              status: 'failed',
-              errorMessage: 'Not enough device storage to save this recording.',
-            });
-            return false;
-          }
-          if (available > 0 && finalBlob.size > available * 0.8) {
-            addNotification(
-              'warning',
-              'Device storage is low — this recording may not save completely.',
-            );
-          }
-        } catch {
-          /* Estimate unavailable — proceed with save. */
-        }
+      const room = await checkStorageRoom(finalBlob.size);
+      if (room === 'full') {
+        stageClip(id, {
+          status: 'failed',
+          errorMessage: 'Not enough device storage to save this recording.',
+        });
+        return false;
+      }
+      if (room === 'low') {
+        addNotification(
+          'warning',
+          'Device storage is low — this recording may not save completely.',
+        );
       }
       try {
         await audioRepository.save(id, finalBlob);
@@ -529,42 +520,21 @@ export function useCapturePhase({
         type: 'capture/upload',
         status: { phase: 'saving', message: 'Saving audio…' },
       });
-      if (navigator?.storage?.estimate) {
-        try {
-          const est = await navigator.storage.estimate();
-          const available = (est.quota ?? 0) - (est.usage ?? 0);
-          if (available > 0 && blob.size > available * 0.9) {
-            patchClips((clips) =>
-              clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })),
-            );
-            dispatch({
-              type: 'capture/upload',
-              status: { phase: 'error', message: 'Not enough device storage to save this file.' },
-            });
-            return null;
-          }
-          if (available > 0 && blob.size > available * 0.8) {
-            addNotification(
-              'warning',
-              'Device storage is low — this file may not save completely.',
-            );
-          }
-        } catch {
-          /* estimate unavailable — proceed */
-        }
-      }
-      if (isSavingRef.current.has(clipId)) {
-        if (import.meta.env.DEV) {
-          console.warn(`[useCapturePhase] Skipping duplicate save for clip ${clipId}`);
-        }
+      const room = await checkStorageRoom(blob.size);
+      if (room === 'full') {
+        patchClips((clips) =>
+          clips.filter((c) => c.id !== clipId).map((c, i) => ({ ...c, index: i })),
+        );
+        dispatch({
+          type: 'capture/upload',
+          status: { phase: 'error', message: 'Not enough device storage to save this file.' },
+        });
         return null;
       }
-      isSavingRef.current.add(clipId);
-      try {
-        await audioRepository.save(clipId, blob);
-      } finally {
-        isSavingRef.current.delete(clipId);
+      if (room === 'low') {
+        addNotification('warning', 'Device storage is low — this file may not save completely.');
       }
+      await audioRepository.save(clipId, blob);
       patchClip(clipId, { status: 'ready', durationSec });
 
       dispatch({

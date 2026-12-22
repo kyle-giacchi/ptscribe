@@ -1,9 +1,5 @@
 export type PlanTier =
-  | 'demo'
-  | 'personal-free'
-  | 'personal-premium'
-  | 'enterprise-free'
-  | 'enterprise-premium';
+  'demo' | 'personal-free' | 'personal-premium' | 'enterprise-free' | 'enterprise-premium';
 
 export interface PlanLimits {
   maxPatients: number;

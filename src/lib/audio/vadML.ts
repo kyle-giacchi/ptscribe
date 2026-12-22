@@ -41,9 +41,16 @@ async function getOrCreateVad(
   return promise;
 }
 
+// onnxruntime-web allows one run at a time per wasm module, not per session: an
+// overlapping run throws "Session already started" here and "Session mismatch"
+// in the first. The vad instances also keep model state between frames. So all
+// inference, across every instance, goes through this one queue.
+let queue: Promise<unknown> = Promise.resolve();
+
 /** Test-only: drop the cached VAD instances so each test starts fresh. */
 export function __resetVadCacheForTests(): void {
   vadCache.clear();
+  queue = Promise.resolve();
 }
 
 export async function findSpeechRangesML(
@@ -53,14 +60,17 @@ export async function findSpeechRangesML(
 ): Promise<SpeechRange[]> {
   try {
     const redemptionMs = Math.round(opts.minSilenceSec * 1000);
-    const vad = await getOrCreateVad(opts.sensitivity, redemptionMs);
-
+    const job = queue.then(async () => {
+      const vad = await getOrCreateVad(opts.sensitivity, redemptionMs);
+      const found: SpeechRange[] = [];
+      for await (const { start, end } of vad.run(samples, sampleRate)) {
+        found.push({ startSec: start / 1000, endSec: end / 1000 });
+      }
+      return found;
+    });
+    queue = job.catch(() => {});
+    const runs = await job;
     const totalSec = samples.length / sampleRate;
-    const runs: SpeechRange[] = [];
-
-    for await (const { start, end } of vad.run(samples, sampleRate)) {
-      runs.push({ startSec: start / 1000, endSec: end / 1000 });
-    }
 
     if (runs.length === 0) return [];
 

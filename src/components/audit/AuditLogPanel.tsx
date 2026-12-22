@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { PtButton } from '@/components/design';
+import { ConfirmBanner } from '@/components/sessions/ConfirmBanner';
 import { auditLog, type AuditEntry } from '@/lib/audit/auditLog';
 
 const ACTION_LABELS: Record<string, string> = {
@@ -26,6 +27,7 @@ export function AuditLogPanel() {
     tamperedAt?: number;
   } | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [pendingClear, setPendingClear] = useState(false);
 
   const refresh = useCallback(async () => {
     setEntries(auditLog.read());
@@ -46,7 +48,7 @@ export function AuditLogPanel() {
   }, []);
 
   function handleClear() {
-    if (!confirm('Clear the audit log? This cannot be undone.')) return;
+    setPendingClear(false);
     auditLog.clear();
     setEntries([]);
     setIntegrity({ valid: true, truncated: false });
@@ -88,11 +90,19 @@ export function AuditLogPanel() {
           Verify chain
         </PtButton>
         {entries.length > 0 && (
-          <PtButton variant="ghost" onClick={handleClear}>
+          <PtButton variant="ghost" onClick={() => setPendingClear(true)}>
             Clear log
           </PtButton>
         )}
       </div>
+      {pendingClear && (
+        <ConfirmBanner
+          message="Clear the audit log? This cannot be undone."
+          confirmLabel="Yes, clear"
+          onCancel={() => setPendingClear(false)}
+          onConfirm={handleClear}
+        />
+      )}
       {expanded && (
         <div
           style={{

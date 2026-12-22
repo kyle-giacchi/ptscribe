@@ -590,15 +590,6 @@ export const AudioSettingsSchema = z.object({
 });
 export type AudioSettings = z.infer<typeof AudioSettingsSchema>;
 
-export const SecuritySettingsSchema = z.object({
-  /**
-   * Minutes of user inactivity before the vault auto-locks. `0` disables
-   * auto-lock; default `10`.
-   */
-  idleLockMinutes: z.number().int().min(0).max(120),
-});
-export type SecuritySettings = z.infer<typeof SecuritySettingsSchema>;
-
 export const SessionWorkflowSettingsSchema = z.object({
   /**
    * When true, "Stop & finish" chains stop → transcribe → generate → copy in one
@@ -685,7 +676,6 @@ export type ThemeMode = z.infer<typeof ThemeModeSchema>;
 export const SettingsSchema = z.object({
   ai: AISettingsSchema,
   audio: AudioSettingsSchema,
-  security: SecuritySettingsSchema,
   session: SessionWorkflowSettingsSchema,
   recordingLimits: RecordingLimitsSettingsSchema,
   orgPolicy: OrgPolicySettingsSchema,
@@ -770,7 +760,6 @@ export function defaultAppData(): AppData {
         silenceDetection: { enabled: true, sensitivity: 'medium', padMs: 400 },
         speedUp: { enabled: true, speed: 1.25 },
       },
-      security: { idleLockMinutes: 10 },
       session: { autoFinish: false, webSpeechEnabled: false, phiConfirmDismissed: false },
       recordingLimits: {
         softWarnAtMinutes: 75,

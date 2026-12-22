@@ -14,7 +14,7 @@
   /* Text */
   --color-pt-text: #1a2030;
   --color-pt-text-2: #5a6577;
-  --color-pt-text-3: #8893a5;
+  --color-pt-text-3: #647084; /* 4.5:1 or better on every surface, soft fills included */
 
   /* Accent — cyan-teal */
   --color-pt-accent: #0ea5a8;
@@ -99,7 +99,7 @@
   --shadow-banner: 0 18px 50px rgba(26, 32, 48, 0.18), 0 2px 6px rgba(26, 32, 48, 0.06);
 
   /* === Type scale =========================================================
-     Nine steps, anchored on the Today page. 11px is the hard floor — nothing
+     Eight steps, anchored on the Today page. 11px is the hard floor — nothing
      in the product renders smaller. Overrides Tailwind's default text-* ramp,
      so the utility names and the raw `fontSize:` numbers agree.
      Role guide: 2xs badge counts/eyebrows · xs dense metadata · sm labels and
@@ -146,7 +146,7 @@
   /* Text — light on dark */
   --color-pt-text: #e8eaf0;
   --color-pt-text-2: #8b94aa;
-  --color-pt-text-3: #535d73;
+  --color-pt-text-3: #7f899f;
 
   /* Accent — cyan-teal stays; soft/border darken */
   --color-pt-accent: #0ea5a8;

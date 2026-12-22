@@ -44,7 +44,7 @@ PTs spend 2–3 hours a day on documentation. The leading SaaS scribes charge $1
 | 1. **Start a session** | Select a patient and visit type                    |
 | 2. **Record**          | Capture audio during the visit or dictate after    |
 | 3. **Transcribe**      | Whisper converts audio to text with speaker labels |
-| 4. **Generate**        | Claude produces a structured clinical note         |
+| 4. **Generate**        | The AI drafts a structured clinical note           |
 | 5. **Finalize**        | Review, edit, and copy into your EMR               |
 
 ---
@@ -56,8 +56,8 @@ PTs spend 2–3 hours a day on documentation. The leading SaaS scribes charge $1
 - **Customizable templates** — adapt note structure to your clinic's format
 - **Exercise library** — per-patient exercise plans you can pull into any note
 - **Two transcription paths** — cloud (Deepgram Nova via Cloudflare Workers AI, with speaker diarization) or fully on-device (Whisper, no data leaves the browser)
-- **At-rest encryption** — AES-GCM vault, passphrase-protected, tab-lifetime only
-- **Offline-capable** — all data in `localStorage` and IndexedDB; works without a connection
+- **At-rest encryption** — AES-GCM vault, unlocked by passphrase or recovery code, relocked when the tab closes
+- **Offline-capable** — clinical data lives in `localStorage` and IndexedDB; once you are signed in and the models are cached, only cloud AI needs a connection
 - **Mobile-responsive** — usable on a phone or tablet between visits
 
 ---
@@ -67,12 +67,11 @@ PTs spend 2–3 hours a day on documentation. The leading SaaS scribes charge $1
 | Layer           | Technology                                                         |
 | --------------- | ------------------------------------------------------------------ |
 | Frontend        | React 19, TypeScript, Vite, Tailwind CSS 4                         |
-| Components      | shadcn/ui (Radix primitives)                                       |
 | Routing         | React Router 7                                                     |
 | Validation      | Zod 4                                                              |
 | AI proxy        | Cloudflare Worker — provider credentials never reach the browser   |
 | Transcription   | Deepgram Nova-3 (cloud) · Whisper tiny (on-device, via Web Worker) |
-| Note generation | Claude (Anthropic) via `/api/generate`                             |
+| Note generation | Anthropic (default), OpenAI, Google, or your own local server      |
 | Storage         | localStorage (app data) · IndexedDB (audio + model cache)          |
 | Encryption      | AES-GCM via Web Crypto API                                         |
 | Testing         | Vitest · Playwright                                                |
@@ -150,8 +149,8 @@ npm run cf:tail          # Tail production Worker logs
 
 **Deploys are manual today.** GitHub Actions is disabled at the repo level, so
 neither `ci.yml` nor `deploy.yml` runs on push — `npm run deploy` from
-`cloudflare-deployment` is the live path. Both branches now carry the same
-`wrangler.jsonc`, so this deploys the correct bindings from either one.
+`cloudflare-deployment` is the live path. Merge `main` into it
+first: a deploy uses that branch's own `wrangler.jsonc`, which can be behind.
 
 ---
 
@@ -160,11 +159,12 @@ neither `ci.yml` nor `deploy.yml` runs on push — `npm run deploy` from
 ```
 ptscribe/
 ├── src/
-│   ├── components/      # UI components (shadcn/ui + domain-specific)
-│   ├── contexts/        # Slice providers — AppData, Audio, Session
+│   ├── components/      # UI components, by area
+│   ├── contexts/        # AppDataProvider and one provider per data slice
 │   ├── lib/             # Vault, audio recorder, whisper worker
 │   ├── pages/           # Route-level pages (Landing, Session, Patients, …)
-│   └── services/        # AI clients, data repository, schema, migrations
+│   ├── schemas/         # Zod schemas; the types are inferred from them
+│   └── services/        # AI clients, data and audio repositories, config sync
 ├── worker/              # Cloudflare Worker — AI proxy, auth, org management
 ├── scripts/             # One-off tooling (R2 seeding, etc.)
 └── docs/                # Architecture, invariants, ADRs
@@ -188,7 +188,7 @@ See [`docs/architecture.md`](docs/architecture.md) and [`docs/invariants.md`](do
 
 ## Privacy
 
-All patient data is stored locally in your browser. Audio and session notes never leave your device except through the AI proxy calls (transcription and note generation). No analytics, no telemetry, no backend database.
+All patient data is stored locally in your browser. Audio and transcripts leave your device only when you use cloud transcription or cloud note generation. No analytics, no telemetry. The backend database holds accounts, organizations, encrypted API keys and settings, never clinical data.
 
 PHI never touches a server. The Cloudflare Worker is a proxy only.
 

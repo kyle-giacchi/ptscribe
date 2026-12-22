@@ -1,3 +1,10 @@
+echo "Checking formatting..."
+if ! npm run format:check; then
+  echo ""
+  echo "Unformatted files — push blocked. Run 'npm run format' and commit."
+  exit 1
+fi
+
 echo "Running e2e tests..."
 npm run test:e2e -- --reporter=line
 if [ $? -ne 0 ]; then
