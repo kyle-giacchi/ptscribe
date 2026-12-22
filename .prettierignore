@@ -7,3 +7,4 @@ coverage
 .superpowers
 package-lock.json
 .impeccable
+evals/baseline.json

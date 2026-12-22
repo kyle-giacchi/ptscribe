@@ -39,6 +39,7 @@ export async function transcribeWithLocalWhisper(
   blob: Blob,
   onProgress?: (msg: string) => void,
   signal?: AbortSignal,
+  model = LOCAL_WHISPER_DEFAULT_MODEL,
 ): Promise<{ ok: true; text: string; chunks: TranscriptChunk[] } | { ok: false; error: string }> {
   const SR = 16000;
 
@@ -90,7 +91,7 @@ export async function transcribeWithLocalWhisper(
 
   const texts = await transcribeFloat32Parallel(
     speechChunks.map((c) => c.audio),
-    LOCAL_WHISPER_DEFAULT_MODEL,
+    model,
     (done, total) => {
       onProgress?.(label(done, total));
     },

@@ -141,6 +141,7 @@ npm run build            # Production build
 npm run typecheck        # tsc --noEmit — app + worker
 npm run test             # Vitest unit tests
 npm run test:e2e         # Playwright E2E tests (UI only — no worker is started)
+npm run eval             # Score local transcription and PII removal against the baseline
 npm run lint             # ESLint
 npm run format           # Prettier write
 npm run deploy           # Build + wrangler deploy (see caveat below)

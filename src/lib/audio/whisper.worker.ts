@@ -1,4 +1,5 @@
 import { pipeline } from '@huggingface/transformers';
+import { splitAtQuiet } from './splitAtQuiet';
 import { loadOrtRuntime } from './transformersEnv';
 
 // ── Worker message types ─────────────────────────────────────────────────────
@@ -107,17 +108,12 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
       return;
     }
 
-    const audio = msg.audio;
-    type ASROutput = { text: string } | Array<{ text: string }>;
+    type ASROutput = Array<{ text: string }>;
     const raw = await (
-      pipe as unknown as (audio: Float32Array, opts: object) => Promise<ASROutput>
-    )(audio, {
-      sampling_rate: 16000,
-      chunk_length_s: 30,
-      stride_length_s: 5,
-    });
+      pipe as unknown as (audio: Float32Array[], opts: object) => Promise<ASROutput>
+    )(splitAtQuiet(msg.audio, 16000), { sampling_rate: 16000 });
 
-    const text = Array.isArray(raw) ? raw.map((r) => r.text).join(' ') : raw.text;
+    const text = raw.map((r) => r.text.trim()).join(' ');
     post({ id, type: 'result', text: text.trim() });
   } catch (err) {
     post({ id, type: 'error', error: (err as Error).message ?? 'Unknown worker error' });

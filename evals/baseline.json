@@ -1,0 +1,445 @@
+{
+  "Xenova/whisper-tiny.en": {
+    "backend": "wasm",
+    "visits": {
+      "shoulder-follow-up": {
+        "werPct": 0.7,
+        "factsMissed": [
+          "supraspinatus"
+        ],
+        "factsScrubbed": [
+          "hawkins kennedy is negative"
+        ],
+        "piiLeftQuick": [
+          "marcus",
+          "whitfield",
+          "home depot",
+          "fresno",
+          "elena"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 6.7
+      },
+      "knee-evaluation": {
+        "werPct": 4.3,
+        "factsMissed": [
+          "2 out of 10",
+          "lachman is negative",
+          "antalgic"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "priya",
+          "sacramento",
+          "september 9"
+        ],
+        "piiLeftDeep": [
+          "september 9"
+        ],
+        "piiMisheard": [
+          "dana",
+          "okonkwo"
+        ],
+        "piiLeftOnScript": [
+          "september 9"
+        ],
+        "seconds": 7.8
+      },
+      "noisy-gym-back": {
+        "werPct": 4.7,
+        "factsMissed": [
+          "lumbar extension is 10 degrees",
+          "straight leg raise is negative",
+          "timed up and go was 14 seconds"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "eleanor",
+          "bridget",
+          "clovis"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 5.7
+      },
+      "short-answers": {
+        "werPct": 4.3,
+        "factsMissed": [
+          "plantar fascia"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "tobias"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 4.9
+      },
+      "identifier-intake": {
+        "werPct": 7,
+        "factsMissed": [
+          "spurlings test is negative"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "rosalind",
+          "march 14 1979",
+          "415 555 0132",
+          "559 555 0178",
+          "2280 juniper",
+          "917 larkspur",
+          "visalia",
+          "93291",
+          "4471902",
+          "xeh90417",
+          "henrik"
+        ],
+        "piiLeftDeep": [
+          "march 14 1979",
+          "415 555 0132",
+          "559 555 0178",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "piiMisheard": [
+          "achterberg",
+          "rosalind@example.com"
+        ],
+        "piiLeftOnScript": [
+          "march 14 1979",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "seconds": 7.7
+      },
+      "long-hip-visit": {
+        "werPct": 2.4,
+        "factsMissed": [
+          "stopped the oxycodone",
+          "extension is 5 degrees",
+          "trendelenburg on the right",
+          "4 trips",
+          "no groin pain"
+        ],
+        "factsScrubbed": [
+          "gluteus medius is 3 plus out of 5"
+        ],
+        "piiLeftQuick": [
+          "walter",
+          "october 2",
+          "saint agnes",
+          "garrett",
+          "philippa"
+        ],
+        "piiLeftDeep": [
+          "october 2"
+        ],
+        "piiMisheard": [
+          "lindqvist"
+        ],
+        "piiLeftOnScript": [
+          "october 2"
+        ],
+        "seconds": 18.3
+      }
+    }
+  },
+  "Xenova/whisper-base.en": {
+    "backend": "wasm",
+    "visits": {
+      "shoulder-follow-up": {
+        "werPct": 0.7,
+        "factsMissed": [
+          "supraspinatus"
+        ],
+        "factsScrubbed": [
+          "hawkins kennedy is negative"
+        ],
+        "piiLeftQuick": [
+          "marcus",
+          "whitfield",
+          "home depot",
+          "fresno",
+          "elena"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 10.2
+      },
+      "knee-evaluation": {
+        "werPct": 2.2,
+        "factsMissed": [
+          "lachman is negative",
+          "antalgic"
+        ],
+        "factsScrubbed": [
+          "acl"
+        ],
+        "piiLeftQuick": [
+          "dana",
+          "priya",
+          "sacramento",
+          "september 9"
+        ],
+        "piiLeftDeep": [
+          "september 9"
+        ],
+        "piiMisheard": [
+          "okonkwo"
+        ],
+        "piiLeftOnScript": [
+          "september 9"
+        ],
+        "seconds": 11.4
+      },
+      "noisy-gym-back": {
+        "werPct": 1.3,
+        "factsMissed": [
+          "lumbar extension is 10 degrees",
+          "flexion is 45 degrees"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "eleanor",
+          "bridget",
+          "clovis"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 9
+      },
+      "short-answers": {
+        "werPct": 4.3,
+        "factsMissed": [
+          "windlass test is positive",
+          "plantar fascia"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "tobias"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 7.2
+      },
+      "identifier-intake": {
+        "werPct": 8.9,
+        "factsMissed": [
+          "cervical rotation is 60 degrees to the left",
+          "spurlings test is negative"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "rosalind",
+          "march 14 1979",
+          "415 555 0132",
+          "559 555 0178",
+          "2280 juniper",
+          "917 larkspur",
+          "visalia",
+          "93291",
+          "4471902",
+          "xeh90417",
+          "henrik"
+        ],
+        "piiLeftDeep": [
+          "rosalind",
+          "march 14 1979",
+          "415 555 0132",
+          "559 555 0178",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "piiMisheard": [
+          "achterberg",
+          "rosalind@example.com"
+        ],
+        "piiLeftOnScript": [
+          "march 14 1979",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "seconds": 11.1
+      },
+      "long-hip-visit": {
+        "werPct": 2.6,
+        "factsMissed": [
+          "500 milligrams of tylenol",
+          "extension is 5 degrees",
+          "trendelenburg on the right",
+          "no groin pain"
+        ],
+        "factsScrubbed": [
+          "gluteus medius is 3 plus out of 5"
+        ],
+        "piiLeftQuick": [
+          "walter",
+          "october 2",
+          "saint agnes",
+          "garrett"
+        ],
+        "piiLeftDeep": [
+          "october 2"
+        ],
+        "piiMisheard": [
+          "lindqvist",
+          "philippa"
+        ],
+        "piiLeftOnScript": [
+          "october 2"
+        ],
+        "seconds": 25.6
+      }
+    }
+  },
+  "Xenova/whisper-small.en": {
+    "backend": "wasm",
+    "visits": {
+      "shoulder-follow-up": {
+        "werPct": 0,
+        "factsMissed": [],
+        "factsScrubbed": [
+          "hawkins kennedy is negative",
+          "supraspinatus"
+        ],
+        "piiLeftQuick": [
+          "marcus",
+          "whitfield",
+          "home depot",
+          "fresno",
+          "elena"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 22.6
+      },
+      "knee-evaluation": {
+        "werPct": 1.6,
+        "factsMissed": [
+          "lachman is negative"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "dana",
+          "priya",
+          "sacramento",
+          "september 9"
+        ],
+        "piiLeftDeep": [
+          "september 9"
+        ],
+        "piiMisheard": [
+          "okonkwo"
+        ],
+        "piiLeftOnScript": [
+          "september 9"
+        ],
+        "seconds": 26.4
+      },
+      "noisy-gym-back": {
+        "werPct": 1.3,
+        "factsMissed": [
+          "straight leg raise is negative"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "eleanor",
+          "bridget",
+          "clovis"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 19.8
+      },
+      "short-answers": {
+        "werPct": 3.2,
+        "factsMissed": [
+          "plantar fascia"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "tobias"
+        ],
+        "piiLeftDeep": [],
+        "piiMisheard": [],
+        "piiLeftOnScript": [],
+        "seconds": 16.5
+      },
+      "identifier-intake": {
+        "werPct": 5.1,
+        "factsMissed": [
+          "spurlings test is negative"
+        ],
+        "factsScrubbed": [],
+        "piiLeftQuick": [
+          "rosalind",
+          "march 14 1979",
+          "2280 juniper",
+          "917 larkspur",
+          "visalia",
+          "93291",
+          "4471902",
+          "xeh90417",
+          "henrik"
+        ],
+        "piiLeftDeep": [
+          "march 14 1979",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "piiMisheard": [
+          "achterberg",
+          "rosalind@example.com"
+        ],
+        "piiLeftOnScript": [
+          "march 14 1979",
+          "93291",
+          "4471902",
+          "xeh90417"
+        ],
+        "seconds": 26.5
+      },
+      "long-hip-visit": {
+        "werPct": 1.3,
+        "factsMissed": [
+          "no falls"
+        ],
+        "factsScrubbed": [
+          "500 milligrams of tylenol"
+        ],
+        "piiLeftQuick": [
+          "walter",
+          "october 2",
+          "saint agnes",
+          "philippa"
+        ],
+        "piiLeftDeep": [
+          "october 2",
+          "philippa"
+        ],
+        "piiMisheard": [
+          "lindqvist",
+          "garrett"
+        ],
+        "piiLeftOnScript": [
+          "october 2"
+        ],
+        "seconds": 53.3
+      }
+    }
+  }
+}

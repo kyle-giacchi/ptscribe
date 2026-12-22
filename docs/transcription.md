@@ -47,6 +47,7 @@ merged audio (all clips, silence removed)
   → transcribeWithLocalWhisper
       → split into 2-minute chunks (LOCAL_CHUNK_SEC)
       → Silero VAD per chunk, then Whisper per chunk across the worker pool
+      → each worker cuts its chunk at quiet moments into pieces of at most 30 s (splitAtQuiet)
   → land({ tier: 't2', text, audio })   ← puts the kept text in front
 ```
 
@@ -79,3 +80,14 @@ The count goes up only when text came back, so a failed call does not use the se
 ## Effect on the prompt
 
 `generate.ts` tells the model that speaker labels are present only when `activeTranscriptTier === 't3'`; every other tier gets the no-diarization note.
+
+## Measuring quality
+
+`npm run eval` plays the recorded fictional visits in `evals/audio/` through the app's own T2 path and PII scrub in headless Chromium, then compares each visit with `evals/baseline.json`. It scores word errors, clinical facts lost by the transcriber or removed by the scrub, and identifiers left after the pattern pass and the deep scan. An identifier the transcriber garbled counts as _misheard_, not as removed.
+
+- One model: `npm run eval -- --project=tiny.en` (also `base.en`, `small.en`). The first run downloads the models.
+- A run fails when a fact or identifier that was fine in the baseline is now wrong. Word errors and time are shown but never fail it.
+- Accept a new result with `npm run eval -- -u`, and commit the baseline with the change that caused it.
+- Transcripts and scrubbed text for each visit are written to `test-results/`.
+- Visits are scripted in `evals/visits.json`. `npm run eval:audio` rebuilds every recording with Windows' built-in voices. To use a real voice, replace `evals/audio/<id>.webm` with a reading of the same script; never commit audio of a real patient.
+- Not covered: T1, T3, note generation, and visits with more than one clip.

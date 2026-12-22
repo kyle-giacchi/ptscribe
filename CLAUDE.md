@@ -34,6 +34,7 @@ Standard scripts are in `package.json`. The non-obvious ones:
 
 ```
 npm run test:e2e   Playwright on its own port (8090) with demo mode forced on. Pre-push runs format:check, then this; pre-commit runs lint-staged + typecheck + vitest.
+npm run eval       Scores local transcription + PII removal on fictional visits against evals/baseline.json. Run it when changing audio, Whisper or PII code ([how](docs/transcription.md#measuring-quality)).
 npm run typecheck  App, then Worker (typecheck:app, typecheck:worker). Stops at the first failure, so app errors hide Worker errors. Root tsconfig.json checks nothing.
 npm run db:migrate Local D1 only. Never add --remote without reading invariants.md on remote migrations: 0002 drops the auth tables.
 ```
