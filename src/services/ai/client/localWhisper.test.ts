@@ -69,6 +69,7 @@ describe('accurate model pass', () => {
     expect(labels).toEqual([]);
     send('progress', 35, 160);
     send('progress_total', 125, 250);
+    send('progress_total', 125.1, 250); // same percentage: no second update
     expect(labels).toEqual(['Downloading higher accuracy model (50%)']);
     worker.onmessage!({ data: { id, type: 'result', text: '' } });
     await pass;
