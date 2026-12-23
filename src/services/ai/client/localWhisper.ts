@@ -162,13 +162,18 @@ function releaseWorkers(workers: Worker[]): void {
 
 function downloadProgress(onText: (msg: string) => void): PendingEntry['onRawProgress'] {
   let downloading = false;
+  let shown = -1;
   return (status, loaded, total) => {
     if (loaded == null || !total || loaded >= total) return;
     // A cached file is read in one piece, so only a real download reports part of a file.
     if (status === 'progress') downloading = true;
     // The total spans both model files, which download at once.
     else if (status === 'progress_total' && downloading) {
-      onText(`Downloading higher accuracy model (${Math.round((loaded / total) * 100)}%)`);
+      const percent = Math.round((loaded / total) * 100);
+      // A download can report 100,000+ times; redrawing a toast that often makes React throw.
+      if (percent === shown) return;
+      shown = percent;
+      onText(`Downloading higher accuracy model (${percent}%)`);
     }
   };
 }
