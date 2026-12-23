@@ -25,7 +25,7 @@ function makeParams(overrides: Record<string, unknown> = {}): UseTranscriptSourc
   return {
     session: { id: 's1', type: 'evaluation', clips: [], status: 'draft' } as never,
     transcript: makeTranscript(),
-    settings: { audio: { speedUp: { enabled: false, speed: 1.25 } } } as never,
+    settings: { audio: { speedUp: { enabled: false, speed: 1.25 } }, session: {} } as never,
     patchSession: vi.fn(),
     dispatch: vi.fn(),
     checkActionGuard: vi.fn(() => ({ allowed: true as const })),

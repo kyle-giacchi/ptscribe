@@ -4,12 +4,12 @@ How audio becomes text in PTScribe: three machine tiers plus the clinician's edi
 
 ## Tiers
 
-| Tier       | Source                                                                 | When it runs                                                                        | Network                                         |
-| ---------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
-| **T1**     | Live preview: recorder chunks → `whisper-tiny.en` in a Web Worker      | During recording; drained on pause and stop                                         | None (Web Speech opt-in uses the browser's own) |
-| **T2**     | Local Whisper over the whole visit: same model, in-browser worker pool | Automatically, once `runCaptureEnd` has produced the merged audio                   | None                                            |
-| **T3**     | Deepgram Nova-3 with speaker diarization                               | Only when the clinician clicks "Improve with AI"; 1 per session, never in demo mode | Our Worker → Workers AI                         |
-| **Edited** | Clinician typing, or an applied PII scrub                              | On commit in the Transcript panel, or "Apply" in the scrub modal                    | None                                            |
+| Tier       | Source                                                                                                                  | When it runs                                                                        | Network                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **T1**     | Live preview: recorder chunks → `whisper-tiny.en` in a Web Worker                                                       | During recording; drained on pause and stop                                         | None (Web Speech opt-in uses the browser's own) |
+| **T2**     | Local Whisper over the whole visit: `whisper-tiny.en`, or `whisper-small.en` with "Higher accuracy" on; CPU worker pool | Automatically, once `runCaptureEnd` has produced the merged audio                   | None                                            |
+| **T3**     | Deepgram Nova-3 with speaker diarization                                                                                | Only when the clinician clicks "Improve with AI"; 1 per session, never in demo mode | Our Worker → Workers AI                         |
+| **Edited** | Clinician typing, or an applied PII scrub                                                                               | On commit in the Transcript panel, or "Apply" in the scrub modal                    | None                                            |
 
 ## Data fields
 
@@ -54,6 +54,7 @@ merged audio (all clips, silence removed)
 - Runs once per Capture end, for every provider setting, and again over all clips when another one is added. That result replaces an earlier cloud transcript.
 - **Kept text:** when an earlier clip's audio has been purged, its text can't be re-created, so it is put in front of the new result (T3 does the same).
 - A result that arrives after Finalize is dropped.
+- **Higher accuracy** (`settings.session.accurateTranscription`, off by default) runs the pass with `Xenova/whisper-small.en` (~249 MB download, about 3x slower, 5 key facts missed instead of 14 in our evals). `canUseAccurateModel()` keeps it off phones, tablets and low-end devices, because settings sync across devices. If it fails, the hook reruns the pass with tiny and warns; `transcribeWithLocalWhisper` itself never falls back, so evals score the model they asked for. T1 is always tiny.
 - No speech found is not a failure: the clinician gets a warning and an empty, editable transcript.
 - Other errors retry once after 3 s, then the phase becomes `error`. A model that cannot load goes to `error` straight away. `UploadProcessingView` then offers **Retry** and **Go to Notes**.
 
@@ -91,3 +92,12 @@ The count goes up only when text came back, so a failed call does not use the se
 - Transcripts and scrubbed text for each visit are written to `test-results/`.
 - Visits are scripted in `evals/visits.json`. `npm run eval:audio` rebuilds every recording with Windows' built-in voices. To use a real voice, replace `evals/audio/<id>.webm` with a reading of the same script; never commit audio of a real patient.
 - Not covered: T1, T3, note generation, and visits with more than one clip.
+
+### Comparing PII models
+
+`npm run eval:pii` runs each PII model in `evals/pii.config.ts` over the fictional texts in `evals/pii-cases.json`, with no audio, and prints one table: identifiers left, clinical text wrongly cut, download size and scan time. It uses the app's own worker and pattern pass.
+
+- Try a model by adding a line to `evals/pii.config.ts`, then `npm run eval:pii -- --project=<name>`. It downloads straight from HuggingFace, so the Worker is not needed. Shipping one also means adding it to the Worker's `ALLOWED_MODEL_REPOS`.
+- Try a hard phrase by adding a case. `pii` must be fully redacted, `ok` may go either way, and any other redaction counts as wrongly cut.
+- It fails on anything newly left or cut against `evals/pii-baseline.json`; accept with `-u`. The spans each model found are in `test-results/`.
+- Conversions can be broken at one dtype and fine at another. If a model scores near the `patterns` row, try a different dtype before ruling it out.

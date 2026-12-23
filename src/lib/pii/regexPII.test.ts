@@ -55,6 +55,34 @@ describe('detectRegexPII', () => {
     });
   });
 
+  describe('numbers as Whisper writes them', () => {
+    it.each([
+      ["It's 415-5550132.", "It's [PHONE]."],
+      ['call 415, 555-0132', 'call [PHONE]'],
+      ['My medical record number is 4471902.', 'My medical record number is [MRN].'],
+      ['medical record number is 447, 1902. And', 'medical record number is [MRN]. And'],
+      ["Medical record number? It's 4471902", "Medical record number? It's [MRN]"],
+      ['member ID XEH90417. Yes', 'member ID [ID]. Yes'],
+      ['policy number is 88 041 7726', 'policy number is [ID]'],
+      ['claim number is WC-2209417 and', 'claim number is [ID] and'],
+      ['Social is 987 65 4321.', 'Social is [SSN].'],
+      ['four one five, five five five, oh one four seven', '[ID]'],
+    ])('%s', (text, expected) => expect(scrub(text)).toBe(expected));
+
+    it.each([
+      'one, two, three, four, five, six, seven, eight, nine',
+      'ten, nine, eight, seven, six, five, four, three, two, one',
+      'The MRN is on the form',
+      'insurance number of visits is 12',
+      'Codes 97110, 97140 and 97530',
+      'Flexion 0 to 125 degrees, blood pressure 128 over 76, 1240 feet',
+    ])('leaves alone: %s', (text) => expect(scrub(text)).toBe(text));
+
+    it('keeps a measurement that follows an ID', () => {
+      expect(scrub('MRN is 5520918, 45 minutes')).toBe('MRN is [MRN], 45 minutes');
+    });
+  });
+
   describe('clean text', () => {
     it('leaves clinical prose untouched', () => {
       const note = 'Patient reports improved gait. 3x10 squats. Pain 2/10.';

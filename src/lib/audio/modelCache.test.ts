@@ -1,14 +1,19 @@
+import { Blob as NodeBlob } from 'node:buffer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CACHE_VERSION,
   MODEL_CACHE_DB,
   cacheGet,
   cachePut,
+  cacheWritesSettled,
   clearModelCache,
   createModelFetch,
   ensureCacheVersion,
 } from './modelCache';
 import { audioRepository } from '@/services/AudioRepository';
+
+// jsdom's Blob does not survive fake-indexeddb's structured clone; Node's does.
+vi.stubGlobal('Blob', NodeBlob);
 
 const STORE = 'files';
 const META_VERSION_KEY = '__cache_version__';
@@ -44,6 +49,19 @@ describe('modelCache', () => {
     expect(got).not.toBeNull();
     expect(new Uint8Array(got!.buffer)).toEqual(new Uint8Array([7, 7, 7]));
     expect(got!.contentType).toBe('application/octet-stream');
+  });
+
+  it('stores files as Blobs, which have no 133 MB limit in Chrome', async () => {
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    await cachePut('https://host/big.onnx', makeEntry(7));
+    expect((put.mock.calls[0][0] as { buffer: unknown }).buffer).toBeInstanceOf(Blob);
+    put.mockRestore();
+  });
+
+  it('still reads entries saved as a plain ArrayBuffer', async () => {
+    await rawPut('https://host/old.onnx', makeEntry(5));
+    const got = await cacheGet('https://host/old.onnx');
+    expect(new Uint8Array(got!.buffer)).toEqual(new Uint8Array([5, 5, 5]));
   });
 
   it('returns null on a cache miss', async () => {
@@ -114,6 +132,21 @@ describe('createModelFetch', () => {
     expect(new Uint8Array(await again.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
     expect(again.headers.get('Content-Length')).toBe('3');
     expect(net).toHaveBeenCalledTimes(1);
+  });
+
+  it('cacheWritesSettled waits for the writes started so far', async () => {
+    const get = createModelFetch(HOST, async () => file());
+    await (await get(URL_)).arrayBuffer();
+    await cacheWritesSettled();
+    expect(await cacheGet(URL_)).not.toBeNull();
+  });
+
+  it('cacheWritesSettled never rejects when a download breaks', async () => {
+    const broken = new ReadableStream({ start: (c) => c.error(new Error('offline')) });
+    const get = createModelFetch(HOST, async () => new Response(broken));
+    const res = await get(URL_);
+    await expect(res.arrayBuffer()).rejects.toThrow();
+    await expect(cacheWritesSettled()).resolves.toBeUndefined();
   });
 
   it('never caches a range probe', async () => {

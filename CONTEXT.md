@@ -205,9 +205,9 @@ After the budget is spent the action disappears (or shows a disabled-with-toolti
 
 ## Scrub PII
 
-A manual, clinician-triggered action during Curate. The clinician clicks "Scrub PII" to open the PII review modal. Inside the modal they click "Scan for PII" to trigger on-device NER detection — the scan is deliberately a second step so the clinician confirms scope before processing. The modal shows an inline diff of exactly what will change: original text with detected entities struck through, replacement placeholders highlighted. The clinician reviews and clicks "Apply N redactions" to write the scrubbed text to the Edited transcript tier, or closes the modal to discard.
+A manual, clinician-triggered action during Curate. The clinician clicks "Scrub PII" to open the PII review modal. Pattern matches (phone, SSN, record numbers) show at once; clicking "Deep scan with AI" also runs the on-device model, as a deliberate second step. The clinician can close the modal and keep working while it runs, then reopen it to review. The modal shows an inline diff of exactly what will change: original text with detected entities struck through, replacement placeholders highlighted. The clinician reviews and clicks "Apply N redactions" to write the scrubbed text to the Edited transcript tier, or closes the modal to discard.
 
-No automatic scrubbing at T2 land or at Generate — the system never silently rewrites the clinician's text. Scrubbing is entirely local (no network); the result is editable like any other text — the clinician can adjust placeholders if the detector got something wrong. The original machine transcript is preserved as a fallback (Revert to Draft).
+No automatic scrubbing at T2 land or at Generate — the system never silently rewrites the clinician's text. Scrubbing is entirely local (the first deep scan downloads the model, but no text leaves the device); the result is editable like any other text — the clinician can adjust placeholders if the detector got something wrong. The original machine transcript is preserved as a fallback (Revert to Draft).
 
 ## Vault and the recording workflow
 

@@ -15,8 +15,12 @@ import * as path from 'path';
 const BUCKET = 'ptnotes-models';
 
 // Models to seed into R2. R2 is the fallback when HuggingFace is unreachable.
-// openai/privacy-filter is seeded separately — run: python scripts/convert-privacy-filter.py
-const MODELS_TO_SEED = ['Xenova/whisper-tiny.en', 'Xenova/bert-base-NER'];
+const MODELS_TO_SEED = [
+  'Xenova/whisper-tiny.en',
+  'Xenova/whisper-small.en',
+  'onnx-community/stanford-deidentifier-base-ONNX',
+  'Xenova/bert-base-NER',
+];
 
 const CONTENT_TYPES: Record<string, string> = {
   json: 'application/json',

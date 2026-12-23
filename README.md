@@ -120,7 +120,7 @@ Vite proxies all `/api/*` requests to `http://127.0.0.1:8787`, so both must be r
 
 ### First run: Whisper model download
 
-On first visit to a session the app downloads the Whisper ONNX model (~150 MB) and caches it in IndexedDB. The "Start Recording" button is disabled until the model is ready.
+On first visit to a session the app downloads the Whisper ONNX model (~41 MB) and caches it in IndexedDB. The "Start Recording" button is disabled until the model is ready.
 
 **To skip this on future setups**, seed R2 once after `wrangler dev` is running:
 

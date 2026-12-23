@@ -1091,12 +1091,6 @@ export function DebugDrawer() {
                           {lastPiiScrub.entityTotal}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between">
-                        <span style={{ color: 'var(--color-fg-subtle)' }}>Model loaded</span>
-                        <span>
-                          {lastPiiScrub.modelLoaded ? 'Yes' : 'No (first scan fetches it)'}
-                        </span>
-                      </div>
                       <div className="flex items-center justify-between gap-2">
                         <span style={{ color: 'var(--color-fg-subtle)' }}>Model</span>
                         <code

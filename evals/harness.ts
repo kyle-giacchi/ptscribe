@@ -2,11 +2,10 @@
 import { runCaptureEnd } from '@/services/capture/runCaptureEnd';
 import { transcribeWithLocalWhisper } from '@/hooks/useBackgroundTranscription';
 import { transcribeFloat32Parallel } from '@/services/ai/client/localWhisper';
-import { scrubPII } from '@/services/ai/client/privacyFilter';
-import { getLiveWhisperStats } from '@/lib/debug/liveWhisperStats';
+import { scrubPII, type PipelineDtype } from '@/services/ai/client/privacyFilter';
 import { encodeOpusWebm } from '@/lib/audio/opusEncoder';
 import { detectRegexPII } from '@/lib/pii/regexPII';
-import { applySpans, mergeSpans } from '@/lib/pii/scrubSpans';
+import { applySpans, mergeSpans, type PIISpan } from '@/lib/pii/scrubSpans';
 import { defaultAppData } from '@/schemas';
 import type { Scrubbed } from './score';
 
@@ -35,7 +34,13 @@ const harness = {
     await transcribeFloat32Parallel([silence()], model);
     await transcribeFloat32Parallel([silence(), silence(), silence()], model);
     await scrubPII('warm up');
-    return getLiveWhisperStats().backend;
+  },
+
+  /** Pattern pass plus one model, or patterns alone when `model` is null. */
+  async scanText(text: string, model: string | null, dtype: PipelineDtype): Promise<PIISpan[]> {
+    const quick = detectRegexPII(text);
+    if (!model) return quick;
+    return mergeSpans(quick, (await scrubPII(text, undefined, model, dtype)).spans);
   },
 
   async runVisit(id: string, model: string, script: string) {

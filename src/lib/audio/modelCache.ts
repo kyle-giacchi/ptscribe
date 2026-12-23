@@ -20,6 +20,10 @@ export const CACHE_VERSION = 1;
 
 export type CacheEntry = { buffer: ArrayBuffer; contentType: string };
 
+// Written as a Blob because Chrome rejects any stored value over ~133 MB, and
+// whisper-small.en's decoder is 157 MB. Older entries hold a plain ArrayBuffer.
+type StoredEntry = { buffer: ArrayBuffer | Blob; contentType: string };
+
 let _db: IDBDatabase | null = null;
 
 function openDB(): Promise<IDBDatabase> {
@@ -38,11 +42,14 @@ function openDB(): Promise<IDBDatabase> {
 export async function cacheGet(key: string): Promise<CacheEntry | null> {
   try {
     const db = await openDB();
-    return await new Promise((resolve) => {
+    const stored = await new Promise<StoredEntry | undefined>((resolve) => {
       const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
-      req.onsuccess = () => resolve((req.result as CacheEntry) ?? null);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => resolve(req.result as StoredEntry | undefined);
+      req.onerror = () => resolve(undefined);
     });
+    if (!stored) return null;
+    const { buffer, contentType } = stored;
+    return { buffer: buffer instanceof Blob ? await buffer.arrayBuffer() : buffer, contentType };
   } catch {
     return null;
   }
@@ -52,9 +59,12 @@ export async function cachePut(key: string, entry: CacheEntry): Promise<void> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve) => {
-      const req = db.transaction(STORE, 'readwrite').objectStore(STORE).put(entry, key);
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve();
+      const tx = db.transaction(STORE, 'readwrite');
+      // Not the request's success: a worker terminated before the commit loses the write.
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => resolve();
+      const stored: StoredEntry = { ...entry, buffer: new Blob([entry.buffer]) };
+      tx.objectStore(STORE).put(stored, key);
     });
   } catch {
     // best-effort
@@ -112,6 +122,14 @@ const HF_HOST = 'https://huggingface.co';
 const isModelFile = (res: Response) =>
   res.ok && !res.headers.get('Content-Type')?.startsWith('text/html');
 
+// The cache writes started by createModelFetch, which nothing else awaits.
+let cacheWrites: Promise<unknown> = Promise.resolve();
+
+/** Resolves once every cache write started so far has finished. Never rejects. */
+export function cacheWritesSettled(): Promise<void> {
+  return cacheWrites.then(() => {});
+}
+
 /**
  * Cache-first fetch for model files: IndexedDB, then our Worker (`modelHost`),
  * then HuggingFace if the Worker has no copy. Other URLs pass straight through.
@@ -152,10 +170,11 @@ export function createModelFetch(modelHost: string, fetchImpl: typeof fetch) {
     // while the other branch fills the cache. A broken download rejects, uncached.
     const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
     const [forModel, forCache] = response.body.tee();
-    void new Response(forCache)
+    const write = new Response(forCache)
       .arrayBuffer()
       .then((buffer) => cachePut(url, { buffer, contentType }))
       .catch(() => {});
+    cacheWrites = Promise.all([cacheWrites, write]);
     return new Response(forModel, { status: 200, headers: response.headers });
   };
 }

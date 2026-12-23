@@ -117,14 +117,14 @@ const ALLOWED_TRANSCRIBE_MODELS = new Set([
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 // The only model repos the app ever loads in-browser via /api/model/*.
-// Whisper-tiny + bert-base-NER are seeded by scripts/seed-r2-models.ts;
-// privacy-filter by convert-privacy-filter.py. Anything else is rejected
+// All are seeded by scripts/seed-r2-models.ts. Anything else is rejected
 // before the R2 lookup or HuggingFace fallback so the Worker can't be used
 // as an open proxy to fetch arbitrary huggingface.co paths.
 const ALLOWED_MODEL_REPOS = [
   'Xenova/whisper-tiny.en/',
+  'Xenova/whisper-small.en/',
+  'onnx-community/stanford-deidentifier-base-ONNX/',
   'Xenova/bert-base-NER/',
-  'openai/privacy-filter/',
 ];
 
 export default {

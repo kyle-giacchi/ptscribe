@@ -16,7 +16,7 @@ type OutMsg =
 
 const post = (msg: OutMsg) => (self as unknown as Worker).postMessage(msg);
 
-// BERT's limit. Also used for openai/privacy-filter, which accepts more, to bound memory.
+// BERT's limit, which both models share.
 const MAX_TOKENS = 512;
 
 type NerPipeline = {
@@ -28,7 +28,8 @@ let currentPipeline: Awaited<ReturnType<typeof pipeline>> | null = null;
 let currentModel = '';
 let currentDtype = '';
 
-const PIPELINE_LOAD_TIMEOUT_MS = 60_000;
+// Includes the ~110 MB download, so allow for slow clinic Wi-Fi and phones.
+const PIPELINE_LOAD_TIMEOUT_MS = 5 * 60_000;
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {

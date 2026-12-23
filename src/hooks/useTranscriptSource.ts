@@ -60,6 +60,7 @@ export function useTranscriptSource({
     patchSession,
     audio: transcript.audio,
     land: transcript.land,
+    accurate: settings.session.accurateTranscription ?? false,
   });
 
   const runT3 = useCallback(

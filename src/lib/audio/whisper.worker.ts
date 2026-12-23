@@ -1,4 +1,5 @@
 import { pipeline } from '@huggingface/transformers';
+import { cacheWritesSettled } from './modelCache';
 import { splitAtQuiet } from './splitAtQuiet';
 import { loadOrtRuntime } from './transformersEnv';
 
@@ -11,8 +12,7 @@ type InMsg =
 type OutMsg =
   | { id: number; type: 'progress'; status: string; name?: string; loaded?: number; total?: number }
   | { id: number; type: 'result'; text: string }
-  | { id: number; type: 'error'; error: string }
-  | { id: number; type: 'backend'; device: 'webgpu' | 'wasm' };
+  | { id: number; type: 'error'; error: string };
 
 const post = (msg: OutMsg) => (self as unknown as Worker).postMessage(msg);
 
@@ -22,16 +22,6 @@ let currentModel = '';
 // arriving before the first await resolves would both enter the load block and
 // download the model twice. All callers await this promise before proceeding.
 let pipelineLoadPromise: Promise<Awaited<ReturnType<typeof pipeline>>> | null = null;
-
-/** Browsers can expose `navigator.gpu` with no usable GPU; only an adapter proves one. */
-async function hasGpuAdapter(): Promise<boolean> {
-  const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
-  try {
-    return Boolean(await gpu?.requestAdapter());
-  } catch {
-    return false;
-  }
-}
 
 async function getPipeline(
   model: string,
@@ -54,35 +44,12 @@ async function getPipeline(
 
   pipelineLoadPromise = (async () => {
     await loadOrtRuntime();
-    // WebGPU-capable devices get a WebGPU attempt first. Left unset, dtype defaults to fp32 on webgpu
-    // vs. q8 (quantized) on wasm — transformers.js only has a wasm entry in its
-    // device→dtype default map — which conveniently sidesteps the quantized-op
-    // immaturity some WebGPU execution providers have; see plan README.
-    let device: 'webgpu' | 'wasm' = 'wasm';
-    let pipe: Awaited<ReturnType<typeof pipeline>> | null = null;
-    // Checked first because a failed WebGPU attempt can break the WASM fallback too.
-    if (await hasGpuAdapter()) {
-      try {
-        pipe = await pipeline('automatic-speech-recognition', model, {
-          device: 'webgpu',
-          session_options,
-          progress_callback,
-        });
-        device = 'webgpu';
-      } catch {
-        pipe = null;
-      }
-    }
-    if (!pipe) {
-      pipe = await pipeline('automatic-speech-recognition', model, {
-        device: 'wasm',
-        session_options,
-        progress_callback,
-      });
-      device = 'wasm';
-    }
-
-    if (import.meta.env.DEV) post({ id: progressId, type: 'backend', device });
+    // CPU on purpose: it beat WebGPU about 2x in our benchmark, with a quarter of the download.
+    const pipe = await pipeline('automatic-speech-recognition', model, {
+      device: 'wasm',
+      session_options,
+      progress_callback,
+    });
 
     currentPipeline = pipe;
     currentModel = model;
@@ -104,6 +71,8 @@ self.onmessage = async (e: MessageEvent<InMsg>) => {
     const pipe = await getPipeline(model, id);
 
     if (msg.type === 'preload') {
+      // The caller may terminate this worker on the result, which would cut off the cache write.
+      await cacheWritesSettled();
       post({ id, type: 'result', text: '' });
       return;
     }

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { Loader2, EyeOff, AlertCircle, Sparkles } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { usePrivacyFilter, type ScrubResult } from '@/hooks/usePrivacyFilter';
-import { isPIIModelLoaded, PRIVACY_FILTER_MODEL } from '@/services/ai/client/privacyFilter';
+import { resolvePiiModel } from '@/services/ai/client/privacyFilter';
 import { useSettings } from '@/contexts/SettingsProvider';
 import type { PiiScrubDebug } from '@/contexts/DebugDrawerProvider';
 
@@ -73,11 +74,22 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
   const { settings } = useSettings();
   const [scanState, setScanState] = useState<ScanState>('ready');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  // Deep-scan (NER) result, when the user opts in. Null until then.
-  const [deepResult, setDeepResult] = useState<ScrubResult | null>(null);
+  // Deep-scan (NER) result, when the user opts in, and the text it was made from.
+  const [deepScan, setDeepScan] = useState<{ text: string; result: ScrubResult } | null>(null);
+  // The transcript can be edited while a scan runs; applying an old result would undo the edits.
+  const deepResult = deepScan?.text === transcript ? deepScan.result : null;
+
+  // A scan outlives the closed window, so its end needs to know whether anyone is watching.
+  const view = useRef<'open' | 'closed' | 'gone'>('closed');
+  useEffect(() => {
+    view.current = open ? 'open' : 'closed';
+    return () => {
+      view.current = 'gone';
+    };
+  }, [open]);
 
   const hasText = transcript.trim().length > 0;
-  const piiModel = settings.session.piiModel ?? PRIVACY_FILTER_MODEL;
+  const piiModel = resolvePiiModel(settings.session.piiModel);
 
   // Instant regex pass — pure + synchronous, so derive it during render.
   const regexResult = useMemo<ScrubResult>(
@@ -100,7 +112,6 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
       regexCount: regexResult.entityCount,
       modelAdded: deepScanned ? Math.max(0, entityCount - regexResult.entityCount) : 0,
       entityTotal: entityCount,
-      modelLoaded: isPIIModelLoaded(),
       model: piiModel,
     });
     // onScrubDebug is a stable setter from the parent; deliberately omitted.
@@ -112,10 +123,13 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
     [transcript, scrubbedText],
   );
 
-  function resetAndClose() {
-    setScanState('ready');
-    setErrorMsg(null);
-    setDeepResult(null);
+  /** Closing during a scan leaves it running; reopening shows its progress or result. */
+  function handleClose() {
+    if (scanState !== 'scanning') {
+      setScanState('ready');
+      setErrorMsg(null);
+      setDeepScan(null);
+    }
     onClose();
   }
 
@@ -124,19 +138,20 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
     setErrorMsg(null);
     try {
       const result = await scrubModel(transcript, regexResult.spans);
-      setDeepResult(result);
+      setDeepScan({ text: transcript, result });
       setScanState('ready');
+      if (view.current === 'closed') toast.success('Deep scan finished. Open Scrub to review it.');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'PII scan failed — try again';
       setErrorMsg(message);
       setScanState('error');
+      if (view.current === 'closed') toast.error('Deep scan failed. Open Scrub to try again.');
       onScrubDebug?.({
         ts: Date.now(),
         mode: 'deep',
         regexCount: regexResult.entityCount,
         modelAdded: 0,
         entityTotal: regexResult.entityCount,
-        modelLoaded: isPIIModelLoaded(),
         model: piiModel,
         error: message,
       });
@@ -145,15 +160,16 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
 
   function handleApply() {
     onApply(scrubbedText);
-    resetAndClose();
+    handleClose();
   }
 
   return (
-    <Modal open={open} onClose={resetAndClose} title="Scrub PII" size="xl">
+    <Modal open={open} onClose={handleClose} title="Scrub PII" size="xl">
       <p className="text-base" style={{ color: 'var(--color-fg-muted)' }}>
-        Structured identifiers (email, phone, SSN, MRN) are matched instantly on-device. Run a deep
-        scan to also catch names and places with the local AI model. Review the diff before applying
-        — the scrubbed version replaces your edited transcript.
+        Structured identifiers (email, phone, SSN, record and policy numbers) are matched instantly
+        on-device. Run a deep scan to also catch names, places and dates with the local AI model. It
+        can miss some, so read through the transcript too. Review the diff before applying — the
+        scrubbed version replaces your edited transcript.
       </p>
 
       {/* Diff / preview area */}
@@ -235,6 +251,13 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
         )}
       </div>
 
+      {scanState === 'scanning' && (
+        <p className="text-base" style={{ color: 'var(--color-fg-muted)' }}>
+          The first scan downloads about 110 MB, which can take a few minutes. You can close this
+          window and keep working on this session.
+        </p>
+      )}
+
       {/* Entity count summary */}
       {hasText && scanState === 'ready' && (
         <p
@@ -244,15 +267,19 @@ export function PIIScrubModal({ open, transcript, onApply, onClose, onScrubDebug
           {entityCount === 0
             ? deepScanned
               ? 'No PII detected — transcript looks clean.'
-              : 'No structured PII found. Run a deep scan to check for names and places.'
+              : 'No structured PII found. Run a deep scan to check for names, places and dates.'
             : `${entityCount} item${entityCount !== 1 ? 's' : ''} flagged for redaction${deepScanned ? '' : ' (deep scan can find more)'}.`}
         </p>
       )}
 
       {/* Footer actions */}
       <div className="flex items-center justify-between gap-2">
-        <button type="button" className="btn btn-ghost" onClick={resetAndClose}>
-          {scanState === 'ready' && entityCount === 0 && deepScanned ? 'Close' : 'Cancel'}
+        <button type="button" className="btn btn-ghost" onClick={handleClose}>
+          {scanState === 'scanning'
+            ? 'Continue in background'
+            : scanState === 'ready' && entityCount === 0 && deepScanned
+              ? 'Close'
+              : 'Cancel'}
         </button>
 
         <div className="flex items-center gap-2">

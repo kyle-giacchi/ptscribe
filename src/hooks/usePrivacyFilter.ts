@@ -1,9 +1,5 @@
 import { useCallback, useState } from 'react';
-import {
-  scrubPII,
-  isPIIModelLoaded,
-  PRIVACY_FILTER_MODEL,
-} from '@/services/ai/client/privacyFilter';
+import { releasePIIModel, resolvePiiModel, scrubPII } from '@/services/ai/client/privacyFilter';
 import { detectRegexPII } from '@/lib/pii/regexPII';
 import { applySpans, mergeSpans, type PIISpan } from '@/lib/pii/scrubSpans';
 import { useSettings } from '@/contexts/SettingsProvider';
@@ -31,14 +27,15 @@ export function usePrivacyFilter() {
    */
   const scrubModel = useCallback(
     async (text: string, regexSpans: PIISpan[] = []): Promise<ScrubResult> => {
-      const model = settings.session.piiModel ?? PRIVACY_FILTER_MODEL;
+      const model = resolvePiiModel(settings.session.piiModel);
       setScrubbing(true);
-      setScrubProgress(isPIIModelLoaded() ? null : 'Loading model…');
+      setScrubProgress('Loading model…');
       try {
         const { spans: modelSpans } = await scrubPII(text, (msg) => setScrubProgress(msg), model);
         const merged = mergeSpans(regexSpans, modelSpans);
         return { ...applySpans(text, merged), spans: merged };
       } finally {
+        releasePIIModel();
         setScrubbing(false);
         setScrubProgress(null);
       }

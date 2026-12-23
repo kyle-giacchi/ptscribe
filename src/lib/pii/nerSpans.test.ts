@@ -20,6 +20,18 @@ describe('tokensToSpans', () => {
     ).toEqual(['PER:Will Smith']);
   });
 
+  it('finds capitalised names from an uncased model, and reads BILOU tags', () => {
+    expect(
+      found('Ask Ann Lee and Bob', [
+        ['ask', 'O'],
+        ['ann', 'B-PATIENT'],
+        ['lee', 'L-PATIENT'],
+        ['and', 'O'],
+        ['bob', 'U-PATIENT'],
+      ]),
+    ).toEqual(['PATIENT:Ann Lee', 'PATIENT:Bob']);
+  });
+
   it('redacts the whole word when only part of it is tagged', () => {
     expect(
       found('Ask Giacchi now', [

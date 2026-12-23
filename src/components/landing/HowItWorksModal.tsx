@@ -960,14 +960,14 @@ function NotesChapter() {
         <div className="tradeoff is-picked">
           <div className="tradeoff__left">
             <span className="tradeoff__verdict is-picked">✓ Picked · ships today</span>
-            <span className="tradeoff__name">bert-base-NER + regex</span>
+            <span className="tradeoff__name">stanford-deidentifier + regex</span>
           </div>
           <div className="tradeoff__right">
             <div className="tradeoff__col">
               <div className="tradeoff__col-h is-pro">Why it ships</div>
               <p>
-                Runs comfortably anywhere. NER catches contextual names; regex handles the
-                high-confidence structured stuff (phone numbers, dates, IDs).{' '}
+                Runs comfortably anywhere. A model trained on clinical records catches names, places
+                and dates; regex handles the high-confidence structured stuff (phone numbers, IDs).{' '}
                 <strong>Good enough to be genuinely useful, today.</strong>
               </p>
             </div>
@@ -1028,7 +1028,7 @@ const body: GenerateRequest = {
               <span className="node__tag">on-device</span>
               <span className="node__glyph" />
             </div>
-            <div className="node__name">bert-base-NER + regex</div>
+            <div className="node__name">stanford-deidentifier + regex</div>
             <div className="node__desc">
               Clinician-triggered. Review a diff before applying. <strong>Never silent.</strong>
             </div>
@@ -1091,11 +1091,11 @@ const body: GenerateRequest = {
           <div className="spec">
             <div className="spec__k">PII scrub · today</div>
             <div className="spec__v">
-              <code>bert-base-NER + regex</code>
+              <code>stanford-deidentifier + regex</code>
             </div>
             <div className="spec__note">
-              ~90 MB. WASM. Runs on a normal laptop. NER catches contextual names; regex handles
-              phone numbers, dates, IDs.
+              ~110 MB. WASM. Runs on a normal laptop. The model catches names, places and dates;
+              regex handles phone numbers and IDs.
             </div>
           </div>
           <div className="spec">

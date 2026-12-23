@@ -1,7 +1,7 @@
 import { clearModelCache } from '@/lib/audio/modelCache';
-import { setLiveWhisperBackend } from '@/lib/debug/liveWhisperStats';
 
 export const LOCAL_WHISPER_DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
+export const LOCAL_WHISPER_ACCURATE_MODEL = 'Xenova/whisper-small.en';
 
 interface TranscribeResult {
   text: string;
@@ -11,10 +11,11 @@ interface TranscribeResult {
 type OutMsg =
   | { id: number; type: 'progress'; status: string; name?: string; loaded?: number; total?: number }
   | { id: number; type: 'result'; text: string }
-  | { id: number; type: 'error'; error: string }
-  | { id: number; type: 'backend'; device: 'webgpu' | 'wasm' };
+  | { id: number; type: 'error'; error: string };
 
 type PendingEntry = {
+  /** The worker running the job, so a crash rejects only its own jobs. */
+  worker: Worker;
   resolve: (text: string) => void;
   reject: (err: Error) => void;
   onProgress?: (msg: string) => void;
@@ -34,11 +35,29 @@ const _pending = new Map<number, PendingEntry>();
 // keep IDs unique across all workers so routing is correct.
 const _pool: Worker[] = [];
 
-function calcPoolSize(chunkCount: number): number {
-  const cores = navigator.hardwareConcurrency ?? 2;
+/** Under 4 GB of memory, or 4 cores or fewer. */
+function isLowEndDevice(): boolean {
   const mem = (navigator as { deviceMemory?: number }).deviceMemory;
-  // Low-memory (< 4 GB) or low-core (≤ 4 cores) → sequential only
-  if ((mem !== undefined && mem < 4) || cores <= 4) return 1;
+  return (mem !== undefined && mem < 4) || (navigator.hardwareConcurrency ?? 2) <= 4;
+}
+
+/**
+ * Whether this device may run the accurate model. Settings sync across devices,
+ * so a phone can receive the setting as on.
+ */
+export function canUseAccurateModel(): boolean {
+  const ua = navigator.userAgent;
+  // iPadOS identifies as a Mac; only the touch points give it away.
+  const mobile =
+    /iphone|ipad|ipod|android|mobi/i.test(ua) ||
+    (ua.includes('Macintosh') && navigator.maxTouchPoints > 1);
+  return !mobile && !isLowEndDevice();
+}
+
+function calcPoolSize(chunkCount: number): number {
+  // Low-end → sequential only
+  if (isLowEndDevice()) return 1;
+  const cores = navigator.hardwareConcurrency;
   // Mid-range → up to 2 parallel workers
   if (cores <= 8) return Math.min(chunkCount, 2);
   // High-end → up to 3 parallel workers
@@ -68,12 +87,12 @@ function wireWorker(w: Worker): Worker {
       clearTimeout(entry.timer);
       _pending.delete(msg.id);
       entry.reject(new Error(msg.error));
-    } else if (msg.type === 'backend') {
-      setLiveWhisperBackend(msg.device);
     }
   };
   w.onerror = (e) => {
     for (const [id, entry] of _pending) {
+      if (entry.worker !== w) continue;
+      clearTimeout(entry.timer);
       entry.reject(new Error(e.message || 'Worker crashed'));
       _pending.delete(id);
     }
@@ -116,6 +135,59 @@ function teardownWorkers(): void {
   _pool.length = 0;
   _worker?.terminate();
   _worker = null;
+}
+
+/** Load `model` into `worker`, downloading it if it is not cached. */
+function preload(
+  worker: Worker,
+  model: string,
+  onRawProgress: PendingEntry['onRawProgress'],
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const id = ++_idCounter;
+    _pending.set(id, { worker, resolve: () => resolve(), reject, onRawProgress });
+    worker.postMessage({ id, type: 'preload', model });
+  });
+}
+
+/** Terminate workers one call owns, rejecting whatever they were still doing. */
+function releaseWorkers(workers: Worker[]): void {
+  for (const [id, entry] of _pending) {
+    if (!workers.includes(entry.worker)) continue;
+    entry.reject(new Error('Whisper worker released'));
+    _pending.delete(id);
+  }
+  for (const w of workers) w.terminate();
+}
+
+function downloadProgress(onText: (msg: string) => void): PendingEntry['onRawProgress'] {
+  let downloading = false;
+  return (status, loaded, total) => {
+    if (loaded == null || !total || loaded >= total) return;
+    // A cached file is read in one piece, so only a real download reports part of a file.
+    if (status === 'progress') downloading = true;
+    // The total spans both model files, which download at once.
+    else if (status === 'progress_total' && downloading) {
+      onText(`Downloading higher accuracy model (${Math.round((loaded / total) * 100)}%)`);
+    }
+  };
+}
+
+let _accurateDownload: Promise<void> | null = null;
+
+/** Fetch the accurate model into the cache. Calls made while one runs share it. */
+export function downloadAccurateModel(onProgress?: (msg: string) => void): Promise<void> {
+  if (_accurateDownload) return _accurateDownload;
+  const worker = createWorker();
+  _accurateDownload = preload(
+    worker,
+    LOCAL_WHISPER_ACCURATE_MODEL,
+    downloadProgress((msg) => onProgress?.(msg)),
+  ).finally(() => {
+    releaseWorkers([worker]);
+    _accurateDownload = null;
+  });
+  return _accurateDownload;
 }
 
 // ── WhisperLoader ─────────────────────────────────────────────────────────────
@@ -237,29 +309,20 @@ class WhisperLoader {
   }
 
   private _doLoad(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const worker = getWorker();
-      const id = ++_idCounter;
-      _pending.set(id, {
-        resolve: () => resolve(),
-        reject,
-        onRawProgress: (status, loaded, total) => {
-          // transformers.js statuses: 'initiate' → 'download' → 'progress'
-          // (carries loaded/total) → 'done'. The big .onnx weights dominate, so
-          // the latest file's loaded/total drives the bar.
-          if (status === 'progress' && loaded != null && total != null) {
-            this._emit({
-              phase: 'downloading',
-              pct: Math.round((loaded / total) * 100),
-              loadedBytes: loaded,
-              totalBytes: total,
-            });
-          } else if (status === 'initiate' || status === 'download') {
-            this._emit({ phase: 'loading' });
-          }
-        },
-      });
-      worker.postMessage({ id, type: 'preload', model: this._model });
+    return preload(getWorker(), this._model, (status, loaded, total) => {
+      // transformers.js statuses: 'initiate' → 'download' → 'progress'
+      // (carries loaded/total) → 'done'. The big .onnx weights dominate, so
+      // the latest file's loaded/total drives the bar.
+      if (status === 'progress' && loaded != null && total != null) {
+        this._emit({
+          phase: 'downloading',
+          pct: Math.round((loaded / total) * 100),
+          loadedBytes: loaded,
+          totalBytes: total,
+        });
+      } else if (status === 'initiate' || status === 'download') {
+        this._emit({ phase: 'loading' });
+      }
     });
   }
 }
@@ -328,7 +391,7 @@ async function transcribeFloat32(
       _pending.delete(id);
       reject(new Error('Transcription timed out'));
     }, TRANSCRIBE_TIMEOUT_MS);
-    _pending.set(id, { resolve, reject, onProgress, timer });
+    _pending.set(id, { worker, resolve, reject, onProgress, timer });
     worker.postMessage({ id, type: 'transcribe', audio, model }, [audio.buffer]);
   });
   return { text, source: 'whisper' };
@@ -349,7 +412,7 @@ export async function transcribeLocally(
       _pending.delete(id);
       reject(new Error('Transcription timed out'));
     }, TRANSCRIBE_TIMEOUT_MS);
-    _pending.set(id, { resolve, reject, onProgress, timer });
+    _pending.set(id, { worker, resolve, reject, onProgress, timer });
     worker.postMessage({ id, type: 'transcribe', audio, model }, [audio.buffer]);
   });
 
@@ -357,17 +420,77 @@ export async function transcribeLocally(
 }
 
 /**
+ * Transcribe with workers this call creates and terminates, so the live
+ * preview's worker never swaps models. Any failed chunk throws: the caller
+ * falls back to the standard model, and a silent gap would be worse.
+ */
+async function transcribeWithOwnWorkers(
+  chunks: Float32Array[],
+  model: string,
+  onProgress?: (completed: number, total: number, status?: string) => void,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  signal?.throwIfAborted();
+  const workers: Worker[] = [];
+  const release = () => releaseWorkers(workers);
+  signal?.addEventListener('abort', release, { once: true });
+  try {
+    workers.push(createWorker());
+    // Alone first: its download fills the cache the other workers load from.
+    await preload(
+      workers[0],
+      model,
+      downloadProgress((msg) => onProgress?.(0, chunks.length, msg)),
+    );
+    signal?.throwIfAborted();
+    onProgress?.(0, chunks.length);
+    while (workers.length < Math.min(calcPoolSize(chunks.length), chunks.length)) {
+      workers.push(createWorker());
+    }
+
+    const results: string[] = new Array(chunks.length);
+    let next = 0;
+    let completed = 0;
+    await Promise.all(
+      workers.map(async (worker) => {
+        while (next < chunks.length) {
+          signal?.throwIfAborted();
+          const i = next++;
+          results[i] = await new Promise<string>((resolve, reject) => {
+            const id = ++_idCounter;
+            _pending.set(id, { worker, resolve, reject });
+            worker.postMessage({ id, type: 'transcribe', audio: chunks[i], model }, [
+              chunks[i].buffer,
+            ]);
+          });
+          onProgress?.(++completed, chunks.length);
+        }
+      }),
+    );
+    return results;
+  } finally {
+    signal?.removeEventListener('abort', release);
+    release();
+  }
+}
+
+/**
  * Dispatch multiple pre-decoded chunks to a device-capability-sized worker pool
  * in parallel, then return results in chunk order. Falls back to sequential on
  * low-memory or low-core devices. Failed chunks return '' rather than throwing.
+ * Any model but the default goes through `transcribeWithOwnWorkers` instead.
  *
  * Each chunk must already be a `.slice()` (own buffer) so transfer is safe.
  */
 export async function transcribeFloat32Parallel(
   chunks: Float32Array[],
   model: string,
-  onProgress?: (completed: number, total: number) => void,
+  onProgress?: (completed: number, total: number, status?: string) => void,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  if (model !== LOCAL_WHISPER_DEFAULT_MODEL) {
+    return transcribeWithOwnWorkers(chunks, model, onProgress, signal);
+  }
   await whisperLoader.ensureReady();
   const n = calcPoolSize(chunks.length);
 
@@ -403,6 +526,7 @@ export async function transcribeFloat32Parallel(
       const id = ++_idCounter;
       return new Promise<{ index: number; text: string }>((resolve, reject) => {
         _pending.set(id, {
+          worker,
           resolve: (text) => {
             completed++;
             onProgress?.(completed, total);

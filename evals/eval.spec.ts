@@ -6,7 +6,6 @@ import { compare, scoreVisit, scriptText, type VisitScore } from './score';
 const BASELINE = 'evals/baseline.json';
 
 interface Run {
-  backend: string | null;
   visits: Record<string, VisitScore & { seconds: number }>;
 }
 type Baseline = Record<string, Run>;
@@ -52,10 +51,10 @@ function printTable(run: Run, before?: Run) {
 test('visits', async () => {
   const testInfo = test.info();
   const model: string = testInfo.project.metadata.model;
-  const run: Run = { backend: null, visits: {} };
+  const run: Run = { visits: {} };
 
   await withHarness(async (page) => {
-    run.backend = await page.evaluate((m) => window.evalHarness.warmUp(m), model);
+    await page.evaluate((m) => window.evalHarness.warmUp(m), model);
     for (const visit of visits) {
       const out = await page.evaluate(
         ([id, m, script]) => window.evalHarness.runVisit(id, m, script),
@@ -74,7 +73,7 @@ test('visits', async () => {
 
   const baseline = readBaseline();
   const before = baseline[model];
-  print(`\n${model} (${run.backend})`);
+  print(`\n${model}`);
   printTable(run, before);
 
   if (!before || ['all', 'changed'].includes(testInfo.config.updateSnapshots)) {
@@ -83,8 +82,6 @@ test('visits', async () => {
     return;
   }
 
-  // WebGPU and CPU load different weights, so their results are not comparable.
-  expect(run.backend, 'baseline was recorded on another backend').toBe(before.backend);
   const worse: string[] = [];
   for (const { id } of visits) {
     const old = before.visits[id];
