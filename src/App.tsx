@@ -44,9 +44,6 @@ const NewSession = lazy(() =>
 const SessionPage = lazy(() => import('@/pages/Session').then((m) => ({ default: m.SessionPage })));
 const Notes = lazy(() => import('@/pages/Notes').then((m) => ({ default: m.Notes })));
 const Settings = lazy(() => import('@/pages/Settings').then((m) => ({ default: m.Settings })));
-const OrgSettings = lazy(() =>
-  import('@/pages/OrgSettings').then((m) => ({ default: m.OrgSettings })),
-);
 
 function PageLoader() {
   return (
@@ -126,7 +123,12 @@ function AppProviders() {
                                                 path="/account"
                                                 element={<Navigate to="/settings" replace />}
                                               />
-                                              <Route path="/org" element={<OrgSettings />} />
+                                              <Route
+                                                path="/org"
+                                                element={
+                                                  <Navigate to="/settings/organization" replace />
+                                                }
+                                              />
                                             </Route>
                                             <Route
                                               path="*"

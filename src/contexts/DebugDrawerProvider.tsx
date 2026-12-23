@@ -24,8 +24,6 @@ export interface PiiScrubDebug {
   modelAdded: number;
   /** Total entities flagged for redaction in the active result. */
   entityTotal: number;
-  /** Whether the NER model was already resident when this run started. */
-  modelLoaded: boolean;
   /** Resolved PII model id (user override or default). */
   model: string;
   /** Failure message if a deep scan threw. */

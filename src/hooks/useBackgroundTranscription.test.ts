@@ -30,14 +30,20 @@ vi.mock('@/lib/audio/silenceTrim', () => ({
 vi.mock('@/services/ai/client/localWhisper', () => ({
   blobToFloat32: vi.fn(),
   transcribeFloat32Parallel: vi.fn(),
+  canUseAccurateModel: vi.fn(),
   LOCAL_WHISPER_DEFAULT_MODEL: 'Xenova/whisper-tiny.en',
+  LOCAL_WHISPER_ACCURATE_MODEL: 'Xenova/whisper-small.en',
 }));
 
 // ── Import mocked functions ───────────────────────────────────────────────────
 
 import { findSpeechRangesML } from '@/lib/audio/vadML';
 import { extractRanges } from '@/lib/audio/silenceTrim';
-import { blobToFloat32, transcribeFloat32Parallel } from '@/services/ai/client/localWhisper';
+import {
+  blobToFloat32,
+  canUseAccurateModel,
+  transcribeFloat32Parallel,
+} from '@/services/ai/client/localWhisper';
 
 const mockFindSpeechRangesML = vi.mocked(findSpeechRangesML);
 const mockExtractRanges = vi.mocked(extractRanges);
@@ -69,6 +75,7 @@ beforeEach(() => {
   mockFindSpeechRangesML.mockResolvedValue([{ startSec: 0, endSec: 2 }]);
   mockExtractRanges.mockReturnValue(new Float32Array(SAMPLES));
   mockTranscribeFloat32Parallel.mockResolvedValue(['hello world']);
+  vi.mocked(canUseAccurateModel).mockReturnValue(true);
 });
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -79,6 +86,7 @@ describe('useBackgroundTranscription — guard conditions', () => {
 
     renderHook(() =>
       useBackgroundTranscription({
+        accurate: false,
         session: undefined,
         patchSession,
         land: vi.fn(),
@@ -98,6 +106,7 @@ describe('useBackgroundTranscription — guard conditions', () => {
 
     renderHook(() =>
       useBackgroundTranscription({
+        accurate: false,
         session: makeSession(),
         patchSession,
         land: vi.fn(),
@@ -118,12 +127,60 @@ describe('useBackgroundTranscription — T2 success path', () => {
     const audio = makeAudio();
 
     renderHook(() =>
-      useBackgroundTranscription({ session: makeSession(), patchSession: vi.fn(), land, audio }),
+      useBackgroundTranscription({
+        accurate: false,
+        session: makeSession(),
+        patchSession: vi.fn(),
+        land,
+        audio,
+      }),
     );
 
     await waitFor(() => expect(land).toHaveBeenCalled());
 
     expect(land).toHaveBeenCalledWith({ tier: 't2', text: 'hello world', audio });
+  });
+});
+
+describe('useBackgroundTranscription — higher accuracy', () => {
+  const start = (land = vi.fn()) => {
+    const audio = makeAudio();
+    renderHook(() =>
+      useBackgroundTranscription({
+        session: makeSession(),
+        patchSession: vi.fn(),
+        land,
+        audio,
+        accurate: true,
+      }),
+    );
+    return land;
+  };
+  const models = () => mockTranscribeFloat32Parallel.mock.calls.map((c) => c[1]);
+
+  it('uses the small model when the setting is on', async () => {
+    const land = start();
+    await waitFor(() => expect(land).toHaveBeenCalled());
+    expect(models()).toEqual(['Xenova/whisper-small.en']);
+    expect(mockAddNotification).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the standard model with a warning when the small one fails', async () => {
+    mockTranscribeFloat32Parallel.mockRejectedValueOnce(new Error('out of memory'));
+    const land = start();
+    await waitFor(() => expect(land).toHaveBeenCalled());
+    expect(models()).toEqual(['Xenova/whisper-small.en', 'Xenova/whisper-tiny.en']);
+    expect(mockAddNotification).toHaveBeenCalledWith(
+      'warning',
+      expect.stringContaining('standard one was used'),
+    );
+  });
+
+  it('uses the standard model on a device that cannot run the small one', async () => {
+    vi.mocked(canUseAccurateModel).mockReturnValue(false);
+    const land = start();
+    await waitFor(() => expect(land).toHaveBeenCalled());
+    expect(models()).toEqual(['Xenova/whisper-tiny.en']);
   });
 });
 
@@ -134,6 +191,7 @@ describe('useBackgroundTranscription — speech-not-found', () => {
 
     renderHook(() =>
       useBackgroundTranscription({
+        accurate: false,
         session: makeSession(),
         patchSession: vi.fn(),
         land: vi.fn(),
@@ -156,6 +214,7 @@ describe('useBackgroundTranscription — re-run on blob change', () => {
     const { rerender } = renderHook(
       ({ audio }: { audio: CapturedAudio }) =>
         useBackgroundTranscription({
+          accurate: false,
           session: makeSession(),
           patchSession: vi.fn(),
           land,
@@ -177,12 +236,7 @@ describe('useBackgroundTranscription — re-run on blob change', () => {
     const session = makeSession();
 
     const { rerender } = renderHook(() =>
-      useBackgroundTranscription({
-        session,
-        patchSession: vi.fn(),
-        land,
-        audio,
-      }),
+      useBackgroundTranscription({ accurate: false, session, patchSession: vi.fn(), land, audio }),
     );
 
     await waitFor(() => expect(land).toHaveBeenCalledTimes(1));
@@ -223,6 +277,7 @@ describe('useBackgroundTranscription — abort on blob change', () => {
     const { rerender } = renderHook(
       ({ audio }: { audio: CapturedAudio }) =>
         useBackgroundTranscription({
+          accurate: false,
           session,
           patchSession: vi.fn(),
           land,
@@ -263,12 +318,7 @@ describe('useBackgroundTranscription — abort on unmount', () => {
     const session = makeSession();
 
     const { unmount } = renderHook(() =>
-      useBackgroundTranscription({
-        session,
-        patchSession: vi.fn(),
-        land,
-        audio,
-      }),
+      useBackgroundTranscription({ accurate: false, session, patchSession: vi.fn(), land, audio }),
     );
 
     await waitFor(() => expect(mockTranscribeFloat32Parallel).toHaveBeenCalledTimes(1));

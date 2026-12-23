@@ -166,7 +166,7 @@ export function IdleRecordingCard({
         )}
         {capabilities.wasmSupported && whisperLoading && (
           <StatusBanner icon={<Loader2 className="h-3.5 w-3.5 animate-spin" />} color="info">
-            Preparing transcription model — first run downloads ~150 MB. Recording will be enabled
+            Preparing transcription model — first run downloads ~41 MB. Recording will be enabled
             when ready.
           </StatusBanner>
         )}

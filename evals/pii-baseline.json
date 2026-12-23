@@ -1,0 +1,870 @@
+{
+  "patterns": {
+    "mb": 0,
+    "seconds": 0.1,
+    "cases": {
+      "heard-shoulder": {
+        "left": [
+          "Marcus",
+          "Whitfield",
+          "Home Depot",
+          "Fresno",
+          "Elena"
+        ],
+        "extra": []
+      },
+      "heard-knee": {
+        "left": [
+          "Haidena",
+          "Priya",
+          "Sacramento",
+          "Okanquo",
+          "September 9"
+        ],
+        "extra": []
+      },
+      "heard-back": {
+        "left": [
+          "Eleanor",
+          "Bridget",
+          "Clovis"
+        ],
+        "extra": []
+      },
+      "heard-heel": {
+        "left": [
+          "Tobias"
+        ],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [
+          "Rosalind",
+          "Berg",
+          "March 14, 1979",
+          "Rosalindedexample.com",
+          "2280 Juniper Avenue",
+          "917 Larkspur Court",
+          "Visalia",
+          "93291",
+          "Henrik"
+        ],
+        "extra": []
+      },
+      "heard-hip": {
+        "left": [
+          "Walter",
+          "October 2",
+          "Linkbus",
+          "St. Agnes",
+          "Garrett",
+          "Philippa"
+        ],
+        "extra": []
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [
+          "3/14/79"
+        ],
+        "extra": []
+      },
+      "dates": {
+        "left": [
+          "August 3rd",
+          "12th of August",
+          "9/18/2026",
+          "November 2nd",
+          "1951"
+        ],
+        "extra": []
+      },
+      "no-punctuation": {
+        "left": [
+          "marcus",
+          "elena",
+          "fresno",
+          "whitfield"
+        ],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [
+          "Oluwaseun Adeyemi",
+          "Seun",
+          "Xiomara",
+          "Siobhan",
+          "Nguyen",
+          "Hoa Tran"
+        ],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [
+          "Grace",
+          "Hunter",
+          "April",
+          "Dean",
+          "Penny"
+        ],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "93",
+          "Bulldogs",
+          "Roosevelt High School",
+          "Sanger Fire Department",
+          "Saint Brendan's Church",
+          "Willow Glen Senior Living",
+          "4C",
+          "Highway 41"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": []
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": []
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": []
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": []
+      }
+    }
+  },
+  "bert-ner": {
+    "mb": 109,
+    "seconds": 2.6,
+    "cases": {
+      "heard-shoulder": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy"
+        ]
+      },
+      "heard-knee": {
+        "left": [
+          "September 9"
+        ],
+        "extra": [
+          "Lockman"
+        ]
+      },
+      "heard-back": {
+        "left": [],
+        "extra": []
+      },
+      "heard-heel": {
+        "left": [],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [
+          "March 14, 1979",
+          "Rosalindedexample.com",
+          "2280 Juniper Avenue",
+          "917 Larkspur Court",
+          "93291"
+        ],
+        "extra": []
+      },
+      "heard-hip": {
+        "left": [
+          "October 2"
+        ],
+        "extra": [
+          "Gluteus",
+          "Berg"
+        ]
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [
+          "3/14/79"
+        ],
+        "extra": []
+      },
+      "dates": {
+        "left": [
+          "August 3rd",
+          "12th of August",
+          "9/18/2026",
+          "November 2nd",
+          "1951"
+        ],
+        "extra": [
+          "MRI"
+        ]
+      },
+      "no-punctuation": {
+        "left": [
+          "marcus",
+          "elena",
+          "fresno",
+          "whitfield"
+        ],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "93",
+          "4C",
+          "Highway 41"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy",
+          "Neer",
+          "Spurling",
+          "Thomas",
+          "Ober",
+          "Lachman McMurray",
+          "Apley",
+          "Phalen",
+          "Tinel",
+          "Romberg",
+          "Dix Hallpike",
+          "Epley",
+          "Berg Balance Scale",
+          "Trendelenburg"
+        ]
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": [
+          "Baker",
+          "Gluteus",
+          "Colles",
+          "Heberden",
+          "Bankart",
+          "Parkinson"
+        ]
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": [
+          "McKenzie",
+          "Kegel",
+          "Bosu",
+          "Swiss",
+          "Romanian",
+          "Graston",
+          "Red TheraBand",
+          "Tylenol",
+          "Bulgarian"
+        ]
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "Oswestry",
+          "LEFS"
+        ]
+      }
+    }
+  },
+  "bert-small-pii": {
+    "mb": 29,
+    "seconds": 0.5,
+    "cases": {
+      "heard-shoulder": {
+        "left": [
+          "Home Depot"
+        ],
+        "extra": [
+          "Hawkins Kennedy",
+          "today",
+          "10 minutes",
+          "one"
+        ]
+      },
+      "heard-knee": {
+        "left": [],
+        "extra": [
+          "six weeks",
+          "today",
+          "eight weeks"
+        ]
+      },
+      "heard-back": {
+        "left": [],
+        "extra": [
+          "today",
+          "the",
+          "10 minutes",
+          "8 minutes",
+          "30 seconds",
+          "14 seconds",
+          "17 seconds"
+        ]
+      },
+      "heard-heel": {
+        "left": [],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [],
+        "extra": [
+          "today",
+          "a"
+        ]
+      },
+      "heard-hip": {
+        "left": [],
+        "extra": [
+          "night",
+          "12",
+          "12 weeks",
+          "five seconds",
+          "day",
+          "week",
+          "the"
+        ]
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [],
+        "extra": []
+      },
+      "dates": {
+        "left": [
+          "August 3rd",
+          "12th of August",
+          "9/18/2026",
+          "November 2nd",
+          "1951"
+        ],
+        "extra": []
+      },
+      "no-punctuation": {
+        "left": [],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "93",
+          "Willow Glen Senior Living",
+          "Highway 41"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy",
+          "Neer",
+          "Spurling",
+          "Thomas",
+          "Lachman McMurray",
+          "Apley",
+          "Phalen",
+          "Tinel",
+          "Romberg",
+          "Dix Hallpike",
+          "Epley"
+        ]
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": [
+          "Baker",
+          "Gluteus medius",
+          "gastrocnemius"
+        ]
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": [
+          "Kegel",
+          "Graston",
+          "Kinesio",
+          "Tylenol",
+          "gabapentin"
+        ]
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "Oswestry",
+          "LEFS",
+          "2 weeks"
+        ]
+      }
+    }
+  },
+  "stanford-deid": {
+    "mb": 110,
+    "seconds": 2.5,
+    "cases": {
+      "heard-shoulder": {
+        "left": [
+          "Home Depot"
+        ],
+        "extra": []
+      },
+      "heard-knee": {
+        "left": [],
+        "extra": []
+      },
+      "heard-back": {
+        "left": [],
+        "extra": [
+          "Hey"
+        ]
+      },
+      "heard-heel": {
+        "left": [
+          "Tobias"
+        ],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [],
+        "extra": [
+          "Alright"
+        ]
+      },
+      "heard-hip": {
+        "left": [],
+        "extra": []
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [],
+        "extra": []
+      },
+      "dates": {
+        "left": [],
+        "extra": []
+      },
+      "no-punctuation": {
+        "left": [],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [
+          "Grace"
+        ],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "93",
+          "Bulldogs",
+          "Sanger Fire Department",
+          "4C",
+          "Highway 41"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": []
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": []
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": [
+          "Bulgarian"
+        ]
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "97110 97140",
+          "97530"
+        ]
+      }
+    }
+  },
+  "i2b2-deid": {
+    "mb": 109,
+    "seconds": 2.5,
+    "cases": {
+      "heard-shoulder": {
+        "left": [],
+        "extra": [
+          "Kennedy"
+        ]
+      },
+      "heard-knee": {
+        "left": [
+          "Priya"
+        ],
+        "extra": []
+      },
+      "heard-back": {
+        "left": [],
+        "extra": []
+      },
+      "heard-heel": {
+        "left": [],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [
+          "Rosalindedexample.com"
+        ],
+        "extra": []
+      },
+      "heard-hip": {
+        "left": [],
+        "extra": []
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [],
+        "extra": [
+          "97140",
+          "97110"
+        ]
+      },
+      "dates": {
+        "left": [
+          "12th of August"
+        ],
+        "extra": [
+          "12"
+        ]
+      },
+      "no-punctuation": {
+        "left": [
+          "marcus",
+          "elena",
+          "fresno"
+        ],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "Bulldogs",
+          "4C",
+          "Highway 41"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy",
+          "Thomas"
+        ]
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": []
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": [
+          "Romanian",
+          "Bulgarian"
+        ]
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "97140"
+        ]
+      }
+    }
+  },
+  "nym": {
+    "mb": 196,
+    "seconds": 8.6,
+    "cases": {
+      "heard-shoulder": {
+        "left": [
+          "Home Depot"
+        ],
+        "extra": [
+          "Hawkins Kennedy"
+        ]
+      },
+      "heard-knee": {
+        "left": [
+          "Haidena",
+          "September 9"
+        ],
+        "extra": []
+      },
+      "heard-back": {
+        "left": [],
+        "extra": []
+      },
+      "heard-heel": {
+        "left": [],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [],
+        "extra": []
+      },
+      "heard-hip": {
+        "left": [
+          "October 2",
+          "St. Agnes"
+        ],
+        "extra": [
+          "12"
+        ]
+      },
+      "spoken-digits": {
+        "left": [
+          "March fourteenth, nineteen seventy nine"
+        ],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [],
+        "extra": [
+          "97140",
+          "97110"
+        ]
+      },
+      "dates": {
+        "left": [
+          "12th of August"
+        ],
+        "extra": []
+      },
+      "no-punctuation": {
+        "left": [
+          "marcus",
+          "elena",
+          "fresno",
+          "whitfield"
+        ],
+        "extra": []
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [
+          "Penny"
+        ],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "Sanger Fire Department",
+          "Willow Glen Senior Living"
+        ],
+        "extra": []
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy",
+          "Neer",
+          "Spurling",
+          "Thomas",
+          "Lachman McMurray",
+          "Apley",
+          "Phalen",
+          "Tinel",
+          "Romberg"
+        ]
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": []
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": []
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "97110 97140",
+          "97530"
+        ]
+      }
+    }
+  },
+  "openmed": {
+    "mb": 506,
+    "seconds": 6.9,
+    "cases": {
+      "heard-shoulder": {
+        "left": [
+          "Home Depot"
+        ],
+        "extra": [
+          "Hawkins Kennedy"
+        ]
+      },
+      "heard-knee": {
+        "left": [],
+        "extra": []
+      },
+      "heard-back": {
+        "left": [],
+        "extra": [
+          "17"
+        ]
+      },
+      "heard-heel": {
+        "left": [],
+        "extra": []
+      },
+      "heard-intake": {
+        "left": [],
+        "extra": []
+      },
+      "heard-hip": {
+        "left": [],
+        "extra": [
+          "12"
+        ]
+      },
+      "spoken-digits": {
+        "left": [],
+        "extra": []
+      },
+      "number-formats": {
+        "left": [],
+        "extra": []
+      },
+      "dates": {
+        "left": [],
+        "extra": []
+      },
+      "no-punctuation": {
+        "left": [
+          "marcus",
+          "elena",
+          "whitfield"
+        ],
+        "extra": [
+          "forty two",
+          "thirty"
+        ]
+      },
+      "names-varied": {
+        "left": [],
+        "extra": []
+      },
+      "names-ordinary-words": {
+        "left": [],
+        "extra": []
+      },
+      "life-details": {
+        "left": [
+          "Bulldogs",
+          "Roosevelt High School",
+          "Sanger Fire Department",
+          "Saint Brendan's Church",
+          "Willow Glen Senior Living"
+        ],
+        "extra": [
+          "retired"
+        ]
+      },
+      "trap-tests": {
+        "left": [],
+        "extra": [
+          "Hawkins Kennedy",
+          "Neer",
+          "Spurling",
+          "Thomas",
+          "Ober",
+          "Lachman McMurray",
+          "Apley",
+          "Phalen",
+          "Tinel",
+          "Romberg",
+          "Dix",
+          "Berg",
+          "Trendelenburg"
+        ]
+      },
+      "trap-anatomy": {
+        "left": [],
+        "extra": []
+      },
+      "trap-treatment": {
+        "left": [],
+        "extra": [
+          "NuStep"
+        ]
+      },
+      "trap-numbers": {
+        "left": [],
+        "extra": [
+          "Oswestry"
+        ]
+      }
+    }
+  }
+}

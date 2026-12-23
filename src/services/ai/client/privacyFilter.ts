@@ -1,20 +1,14 @@
-export const PRIVACY_FILTER_MODEL = 'Xenova/bert-base-NER';
+import { PiiModelSchema } from '@/schemas';
+import type { PIISpan } from '@/lib/pii/scrubSpans';
 
-// dtype passed to Transformers.js pipeline per model.
-// bert-base-NER → 'q8' (model_quantized.onnx, ~90 MB, no external data file)
-// openai/privacy-filter → 'q4' (model_q4.onnx + model_q4.onnx_data, ~875 MB)
-type PipelineDtype = 'q8' | 'q4' | 'q4f16' | 'fp16' | 'fp32' | 'int8' | 'uint8';
+export const PRIVACY_FILTER_MODEL = 'onnx-community/stanford-deidentifier-base-ONNX';
 
-const MODEL_DTYPES: Record<string, PipelineDtype> = {
-  'Xenova/bert-base-NER': 'q8',
-  'openai/privacy-filter': 'q4',
-};
-
-function dtypeFor(model: string): PipelineDtype {
-  return MODEL_DTYPES[model] ?? 'q8';
+/** The saved choice, or the default if it is unset or no longer offered. */
+export function resolvePiiModel(saved: string | undefined): string {
+  return PiiModelSchema.parse(saved) ?? PRIVACY_FILTER_MODEL;
 }
 
-import type { PIISpan } from '@/lib/pii/scrubSpans';
+export type PipelineDtype = 'q8' | 'q4' | 'q4f16' | 'fp16' | 'fp32' | 'int8' | 'uint8';
 
 type OutMsg =
   | { id: number; type: 'progress'; status: string; name?: string; loaded?: number; total?: number }
@@ -32,10 +26,12 @@ type PendingEntry = {
 let _worker: Worker | null = null;
 let _idCounter = 0;
 const _pending = new Map<number, PendingEntry>();
-let _modelLoaded = false;
 
-export function isPIIModelLoaded(): boolean {
-  return _modelLoaded;
+/** Free the model's memory unless a scan still needs it. The files stay cached on the device. */
+export function releasePIIModel(): void {
+  if (_pending.size > 0) return;
+  _worker?.terminate();
+  _worker = null;
 }
 
 function wireWorker(w: Worker): Worker {
@@ -44,11 +40,9 @@ function wireWorker(w: Worker): Worker {
     const entry = _pending.get(msg.id);
     if (!entry) return;
     if (msg.type === 'progress') {
-      if (msg.status === 'downloading' && msg.loaded != null && msg.total != null) {
+      if (msg.status === 'progress_total' && msg.loaded != null && msg.total) {
         const pct = Math.round((msg.loaded / msg.total) * 100);
-        entry.onProgress?.(`Downloading model (${pct}%)`);
-      } else if (msg.status === 'loading') {
-        entry.onProgress?.('Loading model…');
+        entry.onProgress?.(pct < 100 ? `Loading model (${pct}%)` : 'Loading model…');
       } else if (msg.status === 'initiate') {
         entry.onProgress?.('Preparing model…');
       } else if (msg.status === 'ready') {
@@ -56,7 +50,6 @@ function wireWorker(w: Worker): Worker {
       }
     } else if (msg.type === 'result') {
       _pending.delete(msg.id);
-      _modelLoaded = true;
       entry.resolve({ scrubbed: msg.scrubbed, entityCount: msg.entityCount, spans: msg.spans });
     } else if (msg.type === 'error') {
       _pending.delete(msg.id);
@@ -87,11 +80,12 @@ export async function scrubPII(
   text: string,
   onProgress?: (msg: string) => void,
   model = PRIVACY_FILTER_MODEL,
+  dtype: PipelineDtype = 'q8',
 ): Promise<ScrubModelResult> {
   const worker = getWorker();
   const id = ++_idCounter;
   return new Promise((resolve, reject) => {
     _pending.set(id, { resolve, reject, onProgress });
-    worker.postMessage({ id, type: 'scrub', text, model, dtype: dtypeFor(model) });
+    worker.postMessage({ id, type: 'scrub', text, model, dtype });
   });
 }

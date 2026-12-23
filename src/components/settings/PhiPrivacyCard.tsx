@@ -1,6 +1,8 @@
 import { Field, Select } from '@/components/ui/Field';
 import { Eyebrow, SurfaceCard } from '@/components/design';
 import { useSettings } from '@/contexts/SettingsProvider';
+import { PRIVACY_FILTER_MODEL, resolvePiiModel } from '@/services/ai/client/privacyFilter';
+import type { Settings } from '@/types';
 
 export function PhiPrivacyCard() {
   const { settings, updateSession } = useSettings();
@@ -27,14 +29,14 @@ export function PhiPrivacyCard() {
             hint="Used by Scrub PII. Runs in your browser, so no text leaves this device."
           >
             <Select
-              value={settings.session.piiModel ?? 'openai/privacy-filter'}
+              value={resolvePiiModel(settings.session.piiModel)}
               onChange={(e) =>
-                updateSession({ piiModel: e.target.value as 'openai/privacy-filter' })
+                updateSession({ piiModel: e.target.value as Settings['session']['piiModel'] })
               }
             >
-              <option value="openai/privacy-filter">OpenAI Privacy Filter (recommended)</option>
+              <option value={PRIVACY_FILTER_MODEL}>Stanford De-identifier (recommended)</option>
               <option value="Xenova/bert-base-NER">
-                BERT Base NER: names, organizations and places only
+                BERT Base NER: misses dates and most ID numbers
               </option>
             </Select>
           </Field>

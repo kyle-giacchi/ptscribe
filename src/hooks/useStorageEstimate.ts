@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// Whisper tiny (q8) ~75 MB + privacy-filter ~30 MB, with headroom.
+// Whisper tiny ~41 MB + PII model ~110 MB.
 const LOCAL_MODELS_MIN_BYTES = 150 * 1024 * 1024;
 
 interface StorageEstimate {

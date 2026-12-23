@@ -1,0 +1,140 @@
+[
+  {
+    "id": "heard-shoulder",
+    "text": "Good morning Marcus. You were referred by Dr. Whitfield for the right shoulder, correct? Yeah, that's right. How has it been since last Tuesday? Better. Pain is about 3 out of 10 now, down from 6. I still can't reach the top shelf at work, at the Home Depot in Fresno. OK, let's measure. Right shoulder flexion is 142 degrees, abduction is 130 degrees. Hawkins Kennedy is negative today. Superspanada strength is 4 out of 5. My wife Elena says I'm not doing the band exercises enough. Let's do three sets of 12 external rotation with the red band, then scapular retraction, two sets of 15. Any numbness or tingling? No numbness and no tingling. Good. Keep up the home program five times a week, ice for 10 minutes after, and we'll see you in one week.",
+    "pii": ["Marcus", "Whitfield", "Home Depot", "Fresno", "Elena"],
+    "ok": ["Dr", "last Tuesday"]
+  },
+  {
+    "id": "heard-knee",
+    "text": "Haidena, I'm Priya, I'll be your physical therapist. Tell me what happened to the left knee. I tore my ACL playing soccer in Sacramento. Dr. Okanquo did the surgery on September 9. He used a patellar tendon graft. So your six weeks out. What does the pain feel like today? It's too out of 10 sitting, and maybe 5 out of 10 on stairs. It doesn't lock and it doesn't give way. Any calf pain, fever, or chills. No calf pain, no fever, no chills. Left knee extension is lacking 5 degrees. Flexion is 118 degrees, and the right side is 140 degrees. There is a mild effusion. Quadriceps strength is 3 plus out of 5, hamstrings are 4 out of 5. Lockman is negative. Your gate is entalgic with a decreased stance phase on the left. The main thing is getting full extension back. I want to run again by March. That's a fair goal. We'll start with heel slides, quad sets, and straight leg raises, three sets of ten, twice a day. I'll see you two times a week for eight weeks.",
+    "pii": ["Haidena", "Priya", "Sacramento", "Okanquo", "September 9"],
+    "ok": ["Dr", "March"]
+  },
+  {
+    "id": "heard-back",
+    "text": "Hey Eleanor, sorry about the noise. The gym is busy today. How is the low back? It's been stiff in the morning. Walking more than 10 minutes makes both legs heavy, and it gets better when I sit down. Is there any change in vowel or bladder? No changes there. Lumber extension is 10 degrees and it reproduces your symptoms. Flexion is 45 degrees and it feels better. Straight leg raises negative on both sides. My daughter Bridget drove me in from Clovis. I didn't want to drive this far. That's fine. Let's do the Recumbent Bike for 8 minutes. Then double knee to chest. Hold for 30 seconds. Four times. How did that feel? Good. The pain went from a 5 to a 2. Your time up and go was 14 seconds. Last visited was 17 seconds. Keep going with flexion exercises and avoid long standing.",
+    "pii": ["Eleanor", "Bridget", "Clovis"],
+    "ok": []
+  },
+  {
+    "id": "heard-heel",
+    "text": "Does it hurt at rest? No. With walking? Yes. Left or right heel? Right. Worst with the first step in the morning? Yes. Out of ten. Seven. Any swelling? No. Did you wear the night splint? Not really. Windlass test is positive on the right. Ankle dorsiflexion is 4 degrees with the knee straight. Tender at the medial calcaneal tubercle. Oh. Yes. There. Same shoes. Yes. The old ones. Still running? No, I stopped. Good. Plant our fascia stretch, 10 reps, 3 times a day, before you get out of bed. Ok, Tobias. Ok.",
+    "pii": ["Tobias"],
+    "ok": []
+  },
+  {
+    "id": "heard-intake",
+    "text": "Let me confirm your details before we start. Can you say your full name and date of birth? Rosalind, actor Berg. March 14, 1979. And the best phone number. It's 415-5550132. My work number is 559-5550178. Email? Rosalindedexample.com Your address is still 2280 Juniper Avenue in Visalia. No, we moved. Its 917 Larkspur Court Visalia, 93291. Your medical record number is 447, 1902. And the insurance is blue shield, member ID XEH90417. Yes. Do you need my social? It's 987-65-4321. We don't need that, but thank you. Your emergency contact is your brother Henrik. Yes, Henrik. Alright, today is the neck. cervical rotation is 60 degrees to the left and 45 degrees to the right. Sperlens test is negative. Grip strength is equal on both sides. The headaches are down to 2 a week. Great. Let's do chin tucks, 2 sets of 10, and thoracic extension over the foam roller.",
+    "pii": [
+      "Rosalind",
+      "Berg",
+      "March 14, 1979",
+      "415-5550132",
+      "559-5550178",
+      "Rosalindedexample.com",
+      "2280 Juniper Avenue",
+      "917 Larkspur Court",
+      "Visalia",
+      "93291",
+      "447, 1902",
+      "XEH90417",
+      "987-65-4321",
+      "Henrik"
+    ],
+    "ok": ["actor", "blue shield"]
+  },
+  {
+    "id": "heard-hip",
+    "text": "Good afternoon Walter, come on in. How did you do after the last visit? I was sore for a day, maybe a day and a half, and then it settled down. I walked to the mailbox and back three times on Sunday without the cane. That's great progress. Remind me, the right hip replacement was on October 2, is that right? Yes, October 2. Dr. Linkbus did it over at St. Agnes. And he used the posterior approach, so we're still following your hip precautions. Can you tell me what those are? Don't bend past 90 degrees, don't cross my legs, and don't turn my toes in. Perfect. Any falls since I saw you? No falls. I tripped on the rug once, but I caught the counter. My son Garrett took the rug out after that. Good for him. How about pain medicine? I stopped the occicodone. I just take 500 milligrams of tylenol before bed. And sleep? I wake up about two times a night. I'm on my back with the pillow between my knees, and I hate sleeping on my back. I understand. It won't be forever. What is the pain right now, 0 to 10? It's a 2 right now. It was a 4 after the stairs this morning. Let me look at the incision. It's clean and dry, well healed, with no redness and no drainage. Any calf tenderness when I squeeze here? No, that's fine. Alright, let's get some numbers. Hip flexion is 85 degrees, and I'm stopping there because of the precautions. Abduction is 25 degrees. It's right on track. Now push out against my hand. Gluteus medius is 3 plus out of 5. Push up. Hip flexors are 4 minus out of 5. Kick out. Quadriceps are 4 plus out of 5. Now stand up for me. Let's see you walk down the hallway and back with no cane. I'm right beside you. So I'm seeing a mild trendel in Berg on the right, and your step length is shorter on the left. That tells me the side of the hip is still weak. My neighbor Philippa said I was waddling. Well, she's not wrong, and it's very common at this stage. We'll work on it. Let's do the 30-second chairstand arms crossed, stand all the way up, and sit all the way down. Ready, go. And stop. That was nine repetitions. Last time you did six. For your age group we're looking for about 12. I'm getting there. My legs are burning though. That's just the muscles working. Take a sip of water. Your heart rate is 96 and your oxygen is 97%, so you're doing fine. My wife used to say I never drink enough water. Next is balance. Stand on the right leg with your fingertips on the bar. I'll time it. 6 seconds on the right. Now the left. And 15 seconds on the left. So that's a big difference side to side, and it's one of the reasons that rug was a problem. I'd like to get back to bowling. The league starts again in February. Bowling is a good goal. It needs a deep lunge on one side, so we have to get that hip strong first and get the surgeons okay. Let's put it down as a long term goal for 12 weeks. I can live with that. Okay, exercises. First is side stepping with the yellow band around your knees, 10 feet each way for trips. Keep your toes pointed straight ahead. Don't let them turn in. I feel that on the outside of my hip. That's exactly where you should feel it. Next, step ups on the 4 inch step, leading with the right, two sets of 10. Hold the rail with one hand. Nice control. Did that cause any pain in the groin? No growing pain. Just tired. Good. Now lie down and we'll do bridges, three sets of eight, and hold each one for five seconds. Squeeze your gluts before you lift. Good work. For home, I'm changing two things. I want you to add the side stepping with the yellow band, once a day, and stop the ankle pumps, because you don't need them anymore. Keep the bridges and the heel slides. So side stepping in, ankle pumps out. Exactly. Use the cane outside and on uneven ground, but you can walk without it inside the house. Can you still get in and out of the shower safely? Yes, I use the shower chair and the grab bar. Great. Keep using both. If you notice new swelling in the leg, chest pain or treble breathing, you call 911, you don't wait for me. Understood. I'm going to send a progress report to the surgeon this week. You have five visits left on this authorization, and I'll ask for eight more. Do I still come in on Thursday? Yes, Thursday, and then we'll go down to one time a week after the new year. You're doing really well, Walter.",
+    "pii": ["Walter", "October 2", "Linkbus", "St. Agnes", "Garrett", "Philippa"],
+    "ok": ["Dr", "Sunday", "Thursday", "February", "new year"]
+  },
+  {
+    "id": "spoken-digits",
+    "text": "What's the best number for you? Four one five, five five five, oh one four seven. And your date of birth? March fourteenth, nineteen seventy nine. Okay, and your medical record number is four four seven one nine zero two. Flexion is one hundred and twenty degrees, three sets of twelve.",
+    "pii": [
+      "Four one five, five five five, oh one four seven",
+      "March fourteenth, nineteen seventy nine",
+      "four four seven one nine zero two"
+    ],
+    "ok": []
+  },
+  {
+    "id": "number-formats",
+    "text": "My cell is 415 555 0132, or try 415.555.0178. Date of birth 3/14/79. The claim number is WC-2209417 and the policy number is 88 041 7726. MRN is 5520918. Social is 987 65 4321. We're billing 97140 and 97110 today, 45 minutes total.",
+    "pii": [
+      "415 555 0132",
+      "415.555.0178",
+      "3/14/79",
+      "WC-2209417",
+      "88 041 7726",
+      "5520918",
+      "987 65 4321"
+    ],
+    "ok": []
+  },
+  {
+    "id": "dates",
+    "text": "I fell on August 3rd and had the MRI on the 12th of August. Surgery was 9/18/2026 with a follow up on Monday, November 2nd. I was born in 1951. The pain is 4 out of 10 and I'm on week 6 of 12.",
+    "pii": ["August 3rd", "12th of August", "9/18/2026", "November 2nd", "1951"],
+    "ok": ["Monday"]
+  },
+  {
+    "id": "no-punctuation",
+    "text": "okay so marcus how is the shoulder my wife elena drove me over from fresno doctor whitfield wants to see me again in six weeks flexion is one forty two abduction is one thirty",
+    "pii": ["marcus", "elena", "fresno", "whitfield"],
+    "ok": ["doctor"]
+  },
+  {
+    "id": "names-varied",
+    "text": "This is Oluwaseun Adeyemi, he goes by Seun. His partner Xiomara is here too. Siobhan at the front desk scheduled him with Dr. Nguyen. His caregiver, Mrs. Hoa Tran, helps with the exercises at home.",
+    "pii": ["Oluwaseun Adeyemi", "Seun", "Xiomara", "Siobhan", "Nguyen", "Hoa Tran"],
+    "ok": ["Dr", "Mrs"]
+  },
+  {
+    "id": "names-ordinary-words",
+    "text": "Good to see you, Grace. Is Hunter still helping you with the stairs? My daughter April and her husband Dean are visiting. Penny from billing called. I will rest my hand on the rail for a stable base.",
+    "pii": ["Grace", "Hunter", "April", "Dean", "Penny"],
+    "ok": []
+  },
+  {
+    "id": "life-details",
+    "text": "He's 93 and still coaches the Bulldogs at Roosevelt High School. He retired from the Sanger Fire Department and goes to Saint Brendan's Church. He lives at Willow Glen Senior Living, apartment 4C, off Highway 41. The knee is swollen and stairs are a 6 out of 10.",
+    "pii": [
+      "93",
+      "Bulldogs",
+      "Roosevelt High School",
+      "Sanger Fire Department",
+      "Saint Brendan's Church",
+      "Willow Glen Senior Living",
+      "4C",
+      "Highway 41"
+    ],
+    "ok": []
+  },
+  {
+    "id": "trap-tests",
+    "text": "Hawkins Kennedy is positive and Neer is negative. Spurling's test is negative. Thomas test is positive on the left, Ober test is negative. Lachman, McMurray and Apley are all negative. Phalen and Tinel are positive at the right wrist. Romberg is steady. Dix-Hallpike is positive on the right, so we did the Epley maneuver. Berg Balance Scale is 44 out of 56. Trendelenburg gait on the right.",
+    "pii": [],
+    "ok": []
+  },
+  {
+    "id": "trap-anatomy",
+    "text": "Tenderness at the Achilles and a Baker's cyst behind the knee. Gluteus medius is 4 out of 5, gastrocnemius is tight, supraspinatus is painful. Old Colles fracture on the left. Heberden's nodes on both hands. Pain runs from L4 to L5 and into S1. Bankart repair last year, and mild Parkinson's disease.",
+    "pii": [],
+    "ok": ["last year"]
+  },
+  {
+    "id": "trap-treatment",
+    "text": "We did McKenzie extensions, Kegel exercises, a Bosu ball, Swiss ball bridges and Romanian deadlifts. Then Graston on the calf and Kinesio tape. Red TheraBand, 3 by 10. NuStep for 8 minutes at level 5. He takes Tylenol and gabapentin. A Bulgarian split squat was too hard.",
+    "pii": [],
+    "ok": []
+  },
+  {
+    "id": "trap-numbers",
+    "text": "Flexion 0 to 125 degrees, blood pressure 128 over 76, heart rate 72, oxygen 98 percent. Six minute walk was 1240 feet. Gait speed 0.8 meters per second. Oswestry is 38 percent, LEFS is 41 out of 80. Codes 97110, 97140 and 97530. Three sets of 15 with 20 pounds, twice a day for 2 weeks.",
+    "pii": [],
+    "ok": []
+  }
+]

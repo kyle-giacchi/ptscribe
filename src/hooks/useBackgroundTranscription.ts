@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useNotifications } from '@/contexts/NotificationsProvider';
 import {
   blobToFloat32,
   transcribeFloat32Parallel,
+  canUseAccurateModel,
+  LOCAL_WHISPER_ACCURATE_MODEL,
   LOCAL_WHISPER_DEFAULT_MODEL,
   WhisperExhaustedError,
 } from '@/services/ai/client/localWhisper';
@@ -39,6 +42,7 @@ export async function transcribeWithLocalWhisper(
   blob: Blob,
   onProgress?: (msg: string) => void,
   signal?: AbortSignal,
+  model = LOCAL_WHISPER_DEFAULT_MODEL,
 ): Promise<{ ok: true; text: string; chunks: TranscriptChunk[] } | { ok: false; error: string }> {
   const SR = 16000;
 
@@ -90,10 +94,11 @@ export async function transcribeWithLocalWhisper(
 
   const texts = await transcribeFloat32Parallel(
     speechChunks.map((c) => c.audio),
-    LOCAL_WHISPER_DEFAULT_MODEL,
-    (done, total) => {
-      onProgress?.(label(done, total));
+    model,
+    (done, total, status) => {
+      onProgress?.(status ?? label(done, total));
     },
+    signal,
   );
 
   if (signal?.aborted) return { ok: false, error: 'Aborted.' };
@@ -115,6 +120,8 @@ interface Params {
   /** The combined audio of the last Capture end. */
   audio: CapturedAudio | null;
   land: TranscriptOwner['land'];
+  /** The "Higher accuracy" setting. Ignored on devices that cannot run it. */
+  accurate: boolean;
 }
 
 /**
@@ -133,6 +140,7 @@ export function useBackgroundTranscription({
   patchSession,
   audio,
   land,
+  accurate,
 }: Params): BackgroundT2State {
   const { addNotification } = useNotifications();
   const sessionRef = useRef(session);
@@ -145,6 +153,8 @@ export function useBackgroundTranscription({
 
   const hasRunRef = useRef(false);
   const retryCountRef = useRef(0);
+  // Set once the accurate model fails, so retries go straight to the standard one.
+  const accurateFailedRef = useRef(false);
   // Tracks the AbortController for the in-flight pass so a blob change or
   // unmount can cancel it before a new pass starts.
   const abortRef = useRef<AbortController | null>(null);
@@ -161,6 +171,7 @@ export function useBackgroundTranscription({
     abortRef.current = null;
     hasRunRef.current = false;
     retryCountRef.current = 0;
+    accurateFailedRef.current = false;
   }, [audio]);
 
   // Abort any in-flight pass on unmount so no post-unmount setState occurs.
@@ -176,7 +187,28 @@ export function useBackgroundTranscription({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    transcribeWithLocalWhisper(audio.blob, (msg) => setProgressLabel(msg), controller.signal)
+    const run = (model?: string) =>
+      transcribeWithLocalWhisper(
+        audio.blob,
+        (msg) => setProgressLabel(msg),
+        controller.signal,
+        model,
+      );
+    const pass =
+      accurate && !accurateFailedRef.current && canUseAccurateModel()
+        ? run(LOCAL_WHISPER_ACCURATE_MODEL).catch((err) => {
+            if (controller.signal.aborted) throw err;
+            accurateFailedRef.current = true;
+            const message =
+              'The higher accuracy model could not run, so the standard one was used.';
+            // The session page has no notification bell, so toast it as well.
+            toast.warning(message);
+            addNotification('warning', message);
+            return run();
+          })
+        : run();
+
+    pass
       .then((result) => {
         // Pass was superseded (blob changed) or the hook unmounted — drop it
         // so no stale land/patchSession/setPhase write occurs.

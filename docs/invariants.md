@@ -223,6 +223,10 @@ Rationale: each worker loads a full copy of the whisper-tiny ONNX weights (~40 M
 
 **Sequential fallback.** When pool size resolves to 1, `transcribeFloat32Parallel` routes through the same single-worker path as the non-parallel `transcribeFloat32`. No special case required — the pool loop with N=1 is equivalent.
 
+**A non-default model owns its workers.** `transcribeFloat32Parallel` creates them for the one call and terminates them, never the singleton or `_pool`, so the live preview's worker never swaps models. It preloads the first alone so the others load from cache, and any failed chunk throws rather than returning ''.
+
+**Whisper is CPU-only.** WebGPU was about 2x slower on an RTX 3090 and downloads about 4x more.
+
 **Do not collapse the pool back to a singleton** as a "simplification." Low-end and low-memory devices already get pool size 1 automatically via the formula above. Removing the pool and hardcoding N=1 breaks parallel throughput for capable devices with no benefit to constrained ones. The complexity is load-bearing.
 
 ### Overlap rules live in `useSessionActivity`
@@ -239,6 +243,7 @@ Rules:
 - **`navigator.storage.persist()` is requested for all users at startup** (demo, unauthenticated, authenticated), idempotently. It is the only defense against the browser evicting the weights from IDB. Do not re-gate it behind auth/demo.
 - **The `ml-assets` Workbox cache has no `maxAgeSeconds`.** The onnxruntime WASM runtime must not time-expire (Workbox's expiration plugin purges proactively, independent of storage pressure). Rely on `maxEntries` LRU only; content-hashed filenames make a stale entry benign. Import runtime files with `?url`; never copy them to an unhashed path, or returning users keep an old runtime under new JS.
 - **Model requests go through `env.fetch` (`createModelFetch` in `modelCache.ts`).** transformers.js captures `globalThis.fetch` at import, so patching the global does nothing. Never cache the reply to a `Range` request: transformers probes file sizes with `bytes=0-0`.
+- **Cache files are stored as Blobs.** Chrome rejects any IndexedDB value over ~133 MB, `whisper-small.en`'s decoder is 157 MB, and cache errors are swallowed, so a plain `ArrayBuffer` would mean a silent re-download on every use.
 - **The transformers.js wasm runtime ships gzipped** (`gzippedOrtWasm` in `vite.config.ts`, unpacked by `loadOrtRuntime`). Raw, it is over Cloudflare's 25 MiB per-asset limit and `wrangler deploy` fails. The `onnxruntime-web-use-extern-wasm` resolve condition stops Vite from emitting the raw copy as well.
 - **Cache is cleared only on load _exhaustion_, never on a transient retry.** `createModelFetch` is strictly cache-first with no bypass, so a corrupt file is otherwise permanent. The auto-retry inside `whisperLoader` must stay cache-preserving (it handles the `pipelineLoadPromise` init race); only genuine exhaustion — and the explicit Settings "Clear & re-download model" / gate "Retry" — clears the store. A `CACHE_VERSION` stamp evicts stale files on a deliberate model swap.
 
@@ -257,15 +262,22 @@ Domain types are `z.infer`red from `src/schemas/index.ts`; `src/types/index.ts` 
 
 Two on-device models exist, chosen by `settings.session.piiModel`:
 
-- **Default when unset:** `Xenova/bert-base-NER` (`PRIVACY_FILTER_MODEL`, q8, ~90 MB). It finds names, organizations and locations; the regex pass covers emails, phones, SSNs and labelled MRNs. **Nothing in this setup finds dates or ZIP codes**; the regex omits them on purpose, because they collide with clinical numbers.
-- **Opt-in:** `openai/privacy-filter` (q4, ~875 MB).
+- **Default when unset:** `onnx-community/stanford-deidentifier-base-ONNX` (`PRIVACY_FILTER_MODEL`, q8, ~110 MB), trained on clinical records. It finds names, places, organizations, dates and IDs.
+- **Also offered:** `Xenova/bert-base-NER` (q8, ~110 MB). It misses dates and most IDs, and wrongly removes far more PT terms. Both can take a test name such as "Lachman" for a person.
+
+The regex pass covers emails, phones, SSNs, labelled record, claim, policy and member numbers, and long numbers read out as words. It leaves dates and ZIP codes to the model on purpose, because they collide with clinical numbers.
 
 Rules:
 
 - **Models load lazily**, on the clinician's first deep scan. Do not preload them at boot.
+- **Unload the model after each scan** (`releasePIIModel`), so a phone does not hold it alongside Whisper. The files stay cached.
+- **A deep scan keeps running when its window closes.** Apply its result only if the transcript still equals the text that was scanned.
 - **The model gives no character offsets, and silently ignores text past its token limit.** `nerSpans.ts` handles both: `tokensToSpans` locates tokens in the text, `chunkText` splits long transcripts. Do not read `start`/`end` from the pipeline output.
 - **The cached model fetch (`transformersEnv.ts`) always runs, in dev too.** Do not gate it to production.
-- **R2 keys mirror the HuggingFace path** (`openai/privacy-filter/resolve/main/<file>`). `python scripts/convert-privacy-filter.py` seeds them. A different prefix makes every request miss R2.
+- **Resolve the saved choice with `resolvePiiModel`**, never by reading `piiModel` directly: config sync applies settings without validating them, so a retired model id can still arrive.
+- **R2 keys mirror the HuggingFace path** (`<org>/<model>/resolve/main/<file>`). `npx tsx scripts/seed-r2-models.ts` seeds them. A different prefix makes every request miss R2.
+- **`openai/privacy-filter` does not load on WASM** (missing operation `GatherBlockQuantized`). Do not offer it again without testing it in the browser.
+- **Compare models before changing the default:** [Comparing PII models](transcription.md#comparing-pii-models).
 - `env.useBrowserCache` stays `false`: `createModelFetch` owns caching, in IndexedDB.
 
 ## D1 config sync — clinical exclusion has exactly one chokepoint

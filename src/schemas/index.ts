@@ -575,6 +575,12 @@ export const AudioSettingsSchema = z.object({
 });
 export type AudioSettings = z.infer<typeof AudioSettingsSchema>;
 
+/** `.catch`: a saved model that is no longer offered falls back to the default instead of failing the load. */
+export const PiiModelSchema = z
+  .enum(['onnx-community/stanford-deidentifier-base-ONNX', 'Xenova/bert-base-NER'])
+  .optional()
+  .catch(undefined);
+
 export const SessionWorkflowSettingsSchema = z.object({
   /**
    * When true, "Stop & finish" chains stop → transcribe → generate → copy in one
@@ -588,11 +594,15 @@ export const SessionWorkflowSettingsSchema = z.object({
    */
   webSpeechEnabled: z.boolean(),
   /**
-   * On-device model used for PII scrubbing. 'openai/privacy-filter' requires ONNX
-   * files pre-seeded to R2 (see scripts/convert-privacy-filter.py). 'Xenova/bert-base-NER'
-   * has ONNX exports on HuggingFace and works without R2 setup. Default: openai/privacy-filter.
+   * Transcribe the pass after recording with the larger, slower Whisper model.
+   * Unset means off. The live preview is unaffected.
    */
-  piiModel: z.enum(['openai/privacy-filter', 'Xenova/bert-base-NER']).optional(),
+  accurateTranscription: z.boolean().optional(),
+  /**
+   * On-device model for the Scrub PII deep scan. Unset means the default,
+   * `PRIVACY_FILTER_MODEL`.
+   */
+  piiModel: PiiModelSchema,
   /**
    * When true, skip the "transcript leaves device" confirmation that appears
    * before Generate / Regenerate sends the transcript to Anthropic. Toggled via
